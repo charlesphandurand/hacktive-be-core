@@ -58,6 +58,23 @@ export function errorHandler(
     return;
   }
 
+  if (err && typeof err === 'object') {
+    const bodyErr = err as { type?: string; status?: number; message?: string };
+    if (bodyErr.type === 'entity.parse.failed') {
+      sendError(res, 400, 'INVALID_JSON', 'Malformed JSON request body', undefined, requestId);
+      return;
+    }
+    if (bodyErr.type === 'entity.too.large' || bodyErr.status === 413) {
+      sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Request payload exceeds size limit', undefined, requestId);
+      return;
+    }
+  }
+
+  if (err instanceof Error && err.message.includes('not allowed by CORS')) {
+    sendError(res, 403, 'CORS_FORBIDDEN', 'Origin is not allowed by CORS policy', undefined, requestId);
+    return;
+  }
+
   const oraCode = extractOracleErrorCode(err);
   if (oraCode) {
     switch (oraCode) {

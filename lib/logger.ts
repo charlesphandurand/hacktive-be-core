@@ -7,6 +7,9 @@ const REDACTED_KEYS = new Set([
   'publickey',
   'authorization',
   'tokenhash',
+  'signature',
+  'biometricassertiontoken',
+  'challenge',
 ]);
 
 function redactValue(value: unknown, seen = new WeakSet<object>()): unknown {
