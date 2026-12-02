@@ -28,12 +28,12 @@ function getRefreshSecret(): string {
   return process.env.JWT_REFRESH_SECRET || 'dev-refresh-secret-key-minimum-32-chars!';
 }
 
-export function signAccessToken(payload: Record<string, unknown>): string {
+export function signAccessToken(payload: AccessTokenPayload): string {
   const expiresIn = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
   return jwt.sign(
     {
       ...payload,
-      jti: (payload.jti as string | undefined) ?? crypto.randomUUID(),
+      jti: payload.jti ?? crypto.randomUUID(),
     },
     getAccessSecret(),
     { expiresIn, algorithm: 'HS256' } as jwt.SignOptions
@@ -64,11 +64,11 @@ export function verifyAccessToken(token: string): Record<string, unknown> {
   }
 }
 
-export function signRefreshToken(payload: Record<string, unknown>, expiresDays: number): string {
+export function signRefreshToken(payload: RefreshTokenPayload, expiresDays: number): string {
   return jwt.sign(
     {
       ...payload,
-      jti: (payload.jti as string | undefined) ?? crypto.randomUUID(),
+      jti: payload.jti ?? crypto.randomUUID(),
     },
     getRefreshSecret(),
     { expiresIn: `${expiresDays}d`, algorithm: 'HS256' } as jwt.SignOptions
