@@ -1,0 +1,83 @@
+{
+  "info": {
+    "_postman_id": "a6f7f1a1-0e3d-4c8a-9b34-9001subsync01",
+    "name": "wondr SubSync Core Backend (core-be)",
+    "description": "Postman Collection v2.1 for wondr SubSync REST APIs (Mobile & Web Admin Portal).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.service).to.eql('wondr-subsync-core-be');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "API v1 Root",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.version).to.eql('1.0.0');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1"]
+            }
+          }
+        }
+      ]
+    },
+    { "name": "Auth", "item": [] },
+    { "name": "Accounts", "item": [] },
+    { "name": "Billers", "item": [] },
+    { "name": "Subscriptions", "item": [] },
+    { "name": "Notifications", "item": [] },
+    { "name": "Transactions", "item": [] },
+    { "name": "Scheduler", "item": [] },
+    { "name": "Analytics", "item": [] }
+  ]
+}

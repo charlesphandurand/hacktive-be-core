@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*.ts", "lib/**/*.ts", "db/**/*.ts"],
+  "exclude": ["node_modules", "dist", "coverage", "test", "**/*.test.ts"]
+}

@@ -1,0 +1,55 @@
+{
+  "name": "wondr-subsync-core-be",
+  "version": "1.0.0",
+  "description": "wondr SubSync (Smart Recurring & Subscription Hub) — Backend REST API & Batch Scheduler",
+  "private": true,
+  "main": "dist/src/server.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "nodemon --watch src --watch lib --watch db -e ts --exec ts-node src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/src/server.js",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --passWithNoTests",
+    "test:unit": "jest test/unit --passWithNoTests",
+    "test:integration": "jest test/integration --runInBand --passWithNoTests",
+    "test:cov": "jest --coverage --passWithNoTests",
+    "db:seed": "ts-node db/seeds/seed.ts",
+    "migration:run": "typeorm-ts-node-commonjs migration:run -d db/data-source.ts",
+    "migration:revert": "typeorm-ts-node-commonjs migration:revert -d db/data-source.ts",
+    "migration:show": "typeorm-ts-node-commonjs migration:show -d db/data-source.ts"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "decimal.js": "^10.4.3",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "node-cron": "^3.0.3",
+    "oracledb": "^6.7.0",
+    "reflect-metadata": "^0.2.2",
+    "typeorm": "^0.3.20",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.14",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.10.2",
+    "@types/node-cron": "^3.0.11",
+    "@types/supertest": "^6.0.2",
+    "jest": "^29.7.0",
+    "nodemon": "^3.1.9",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.2.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.7.2"
+  }
+}

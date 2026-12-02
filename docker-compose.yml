@@ -1,0 +1,43 @@
+services:
+  oracle-db:
+    image: container-registry.oracle.com/database/free:23.26.4.0-lite
+    container_name: subsync-oracle-free-lite
+    ports:
+      - "1521:1521"
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD:-ChangeMeOracleSys123!}
+      TZ: ${TZ:-Asia/Jakarta}
+    volumes:
+      - oracle_subsync_data:/opt/oracle/oradata
+      - ./docker/oracle/init:/opt/oracle/scripts/setup:ro
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 40s
+    restart: unless-stopped
+
+  core-be:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: subsync-core-be
+    profiles:
+      - app
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3000}
+      TZ: ${TZ:-Asia/Jakarta}
+      ORACLE_CONNECT_STRING: oracle-db:1521/FREEPDB1
+    ports:
+      - "${PORT:-3000}:3000"
+    restart: unless-stopped
+
+volumes:
+  oracle_subsync_data:
