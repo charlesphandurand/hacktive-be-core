@@ -140,3 +140,85 @@ export class RefreshTokenEntity {
   @JoinColumn({ name: 'ADMIN_ID', referencedColumnName: 'adminId' })
   admin?: AdminUserEntity | null;
 }
+
+// =============================================================================
+// Zod Request Validation Schemas & Safe DTOs
+// =============================================================================
+
+import { z } from 'zod';
+
+export const customerRegisterSchema = z.object({
+  cifNumber: z.string().trim().min(1).max(15),
+  email: z.string().trim().toLowerCase().email().max(100),
+  password: z.string().min(8).max(128),
+  fullName: z.string().trim().min(1).max(100),
+  phoneNumber: z
+    .string()
+    .trim()
+    .min(7)
+    .max(20)
+    .regex(/^(\+62|08)[0-9]{5,18}$/, 'Invalid Indonesian phone number format'),
+});
+
+export const customerLoginSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(100),
+  password: z.string().min(8).max(128),
+  deviceInfo: z.string().max(150).optional(),
+});
+
+export const adminLoginSchema = z.object({
+  username: z.string().trim().min(3).max(50),
+  password: z.string().min(8).max(128),
+  deviceInfo: z.string().max(150).optional(),
+});
+
+export const refreshTokenSchema = z.object({
+  refreshToken: z.string().min(20),
+});
+
+export const logoutSchema = z.object({
+  refreshToken: z.string().min(20),
+});
+
+export const biometricEnrollSchema = z.object({
+  deviceId: z.string().trim().min(3).max(100),
+  publicKey: z.string().trim().min(32).max(1000),
+});
+
+export const biometricChallengeSchema = z.object({
+  deviceId: z.string().trim().min(3).max(100),
+});
+
+export const biometricVerifySchema = z.object({
+  deviceId: z.string().trim().min(3).max(100),
+  challenge: z.string().min(16),
+  signature: z.string().min(16),
+});
+
+export const biometricRevokeParamsSchema = z.object({
+  deviceId: z.string().trim().min(3).max(100),
+});
+
+export type CustomerRegisterDTO = z.infer<typeof customerRegisterSchema>;
+export type CustomerLoginDTO = z.infer<typeof customerLoginSchema>;
+export type AdminLoginDTO = z.infer<typeof adminLoginSchema>;
+export type BiometricEnrollDTO = z.infer<typeof biometricEnrollSchema>;
+export type BiometricVerifyDTO = z.infer<typeof biometricVerifySchema>;
+
+export interface SafeCustomerDTO {
+  userId: number;
+  cifNumber: string;
+  email: string;
+  fullName: string;
+  phoneNumber: string;
+  status: UserStatus;
+}
+
+export interface SafeAdminDTO {
+  adminId: number;
+  username: string;
+  email: string;
+  fullName: string;
+  role: AdminRole;
+  status: AdminStatus;
+}
