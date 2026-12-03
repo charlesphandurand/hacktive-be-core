@@ -374,9 +374,15 @@ describe('MOD-06/07 Transactions, Direct Debit Engine & Retry Queue — HTTP Int
         executedAt: new Date('2026-12-03T17:15:00.000Z'), // 00:15 WIB on 2026-12-04
       });
 
+      const opsToken = buildAccessJwt({
+        sub: fixtures.budiOps.adminId,
+        actorType: 'ADMIN',
+        role: 'ADMIN_OPS',
+      });
+
       const res = await request(app)
         .get('/api/v1/admin/transactions/batches/today')
-        .set('Authorization', `Bearer ${budiOpsToken}`);
+        .set('Authorization', `Bearer ${opsToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.data.businessDateWib).toBe('2026-12-03');
