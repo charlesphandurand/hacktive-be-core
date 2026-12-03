@@ -59,7 +59,7 @@ core-be/
 │   ├── jwt.ts                    # Access & Refresh JWT sign/verify utilities
 │   ├── oracle-transformers.ts    # TypeORM ValueTransformers: NUMBER(p,s) <-> Decimal, CHAR(1) 'Y'/'N' <-> boolean
 │   ├── direct-api-client.ts      # Direct REST API HTTP client (inquiry & charge + Idempotency-Key + mock mode)
-│   ├── push-notifier.ts          # Push notification (FCM/APNS) adapter interface + mock logger
+│   ├── push-notifier.ts          # Expo Push Service adapter (Android FCM / iOS APNs) + mock logger
 │   ├── errors.ts                 # Typed AppError classes & standardized error codes
 │   ├── response.ts               # Standard API JSON envelope helpers (sendSuccess, sendPaginated)
 │   ├── logger.ts                 # Structured JSON logger with PII/secret redaction
@@ -378,6 +378,9 @@ Every `4xx` / `5xx` JSON response MUST follow:
 | `SCHEDULER_ENABLED` | No | `true` (`false` in `test`) | Enables `node-cron` background jobs |
 | `DIRECT_API_MOCK_MODE` | No | `true` | Uses deterministic mock Direct API adapter when `true` |
 | `DIRECT_API_TIMEOUT_MS` | No | `5000` | Timeout in ms for outbound Direct API calls |
+| `EXPO_PUSH_ENABLED` | No | `false` | Sends live HTTP requests to Expo Push API when `true` (captures in mock queue when `false`) |
+| `EXPO_PUSH_API_URL` | No | `https://exp.host/--/api/v2/push/send` | Expo Push Service endpoint (routes to Android FCM v1 & iOS APNs) |
+| `EXPO_ACCESS_TOKEN` | No | *(empty)* | Optional Expo EAS push access token for enhanced Expo Push API security |
 | `TZ` | No | `Asia/Jakarta` | Business timezone (WIB) |
 
 ---

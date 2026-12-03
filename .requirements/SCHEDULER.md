@@ -11,8 +11,8 @@
 
 The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (WIB, UTC+7) using `node-cron`, and exposes protected Admin Operations endpoints so `ADMIN_OPS` can inspect job status or trigger batch runs manually during demos and operational recovery:
 1. **04:30 WIB — Zombie Subscription Inactivity Scanner:** Flags `ACTIVE` mandates whose `last_activity_date` is older than `45` days (`is_inactivity_flagged = 'Y'`).
-2. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies and inactivity flags, checks balance adequacy, and dispatches push notifications.
-3. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt and deterministic monthly `idempotency_key`.
+2. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies and inactivity flags, checks balance adequacy, and persists + dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`) so re-runs never send duplicate alerts.
+3. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
 
 ---
 
@@ -29,7 +29,7 @@ src/scheduler/
 Dependencies:
 - `node-cron` (registered only in `src/server.ts` when `SCHEDULER_ENABLED === 'true'` and `NODE_ENV !== 'test'`)
 - `TransactionsService.executeMandateDebit(...)`
-- `NotificationsService.evaluatePriceHike(...)` & `buildReminderPayload(...)`
+- `NotificationsService.evaluatePriceHike(...)`, `buildReminderPayload(...)`, & `send(...)`
 - `BillersService` (`directApiClient.inquiryBill`)
 - `Money` (`decimal.js`)
 
@@ -40,6 +40,7 @@ Dependencies:
 The scheduler does not own a dedicated table; it orchestrates queries and updates across:
 - `SUBSCRIPTION_MANDATES` (`billing_cycle_day`, `status`, `is_biometric_verified`, `last_activity_date`, `is_inactivity_flagged`, `last_detected_amount`)
 - `NOTIFICATION_PREFERENCES` (`days_before`, `is_enabled`, `alert_on_price_hike`, `alert_on_inactivity`)
+- `NOTIFICATIONS` (persisted customer reminders with daily `dedup_key`, plus `OPERATIONS` summary/retry alerts for `ADMIN_OPS`)
 - `BILLERS` (`status = 'ACTIVE'` circuit-breaker check, `billing_nature`, `fixed_amount`, `bni_fee`, `endpoint_url`)
 - `ACCOUNTS` (`status = 'ACTIVE'`, `balance`)
 - `TRANSACTION_LOGS` (`idempotency_key` = `subsync-m{mandateId}-{YYYY-MM}` for monthly Day-H runs)

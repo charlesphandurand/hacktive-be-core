@@ -22,6 +22,8 @@ ALTER SESSION SET CURRENT_SCHEMA = SUBSYNC;
 -- 1. DROP EXISTING TABLES (Reverse Dependency Order)
 BEGIN
     EXECUTE IMMEDIATE 'DROP TABLE TRANSACTION_LOGS CASCADE CONSTRAINTS';
+    EXECUTE IMMEDIATE 'DROP TABLE USER_DEVICE_TOKENS CASCADE CONSTRAINTS';
+    EXECUTE IMMEDIATE 'DROP TABLE NOTIFICATIONS CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE NOTIFICATION_PREFERENCES CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE SUBSCRIPTION_MANDATES CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE REFRESH_TOKENS CASCADE CONSTRAINTS';
@@ -156,7 +158,7 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     CONSTRAINT uq_user_biller_ref UNIQUE (user_id, biller_id, customer_ref_number)
 );
 
--- 9. CREATE TABLE NOTIFICATION_PREFERENCES (1:1 Customer Reminder Settings)
+-- 9. CREATE TABLE NOTIFICATION_PREFERENCES (1:1 Customer Subscription Reminder Settings)
 CREATE TABLE NOTIFICATION_PREFERENCES (
     pref_id             NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id             NUMBER(10) NOT NULL UNIQUE,
@@ -172,7 +174,54 @@ CREATE TABLE NOTIFICATION_PREFERENCES (
     CONSTRAINT chk_notif_inactivity CHECK (alert_on_inactivity IN ('Y', 'N'))
 );
 
--- 10. CREATE TABLE TRANSACTION_LOGS (Audit Trail & Retry Queue)
+-- 10. CREATE TABLE NOTIFICATIONS (General-Purpose Customer & Admin Inbox - Exclusive Arc)
+CREATE TABLE NOTIFICATIONS (
+    notification_id     NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             NUMBER(10),
+    admin_id            NUMBER(10),
+    category            VARCHAR2(30) NOT NULL,
+    event_type          VARCHAR2(50) NOT NULL,
+    title               VARCHAR2(150) NOT NULL,
+    body                VARCHAR2(500) NOT NULL,
+    reference_type      VARCHAR2(30),
+    reference_id        VARCHAR2(64),
+    metadata_json       CLOB,
+    channel             VARCHAR2(20) DEFAULT 'BOTH' NOT NULL,
+    delivery_status     VARCHAR2(20) DEFAULT 'SENT' NOT NULL,
+    is_read             CHAR(1) DEFAULT 'N' NOT NULL,
+    read_at             TIMESTAMP,
+    dedup_key           VARCHAR2(100) UNIQUE,
+    created_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT fk_ntf_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
+    CONSTRAINT fk_ntf_admin FOREIGN KEY (admin_id) REFERENCES ADMIN_USERS(admin_id),
+    CONSTRAINT chk_ntf_owner CHECK (
+        (user_id IS NOT NULL AND admin_id IS NULL) OR
+        (user_id IS NULL AND admin_id IS NOT NULL)
+    ),
+    CONSTRAINT chk_ntf_category CHECK (category IN ('SUBSCRIPTION', 'TRANSACTION', 'SECURITY', 'OPERATIONS', 'SYSTEM', 'PROMO')),
+    CONSTRAINT chk_ntf_channel CHECK (channel IN ('IN_APP', 'PUSH', 'BOTH')),
+    CONSTRAINT chk_ntf_delivery CHECK (delivery_status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED')),
+    CONSTRAINT chk_ntf_read CHECK (is_read IN ('Y', 'N'))
+);
+
+-- 11. CREATE TABLE USER_DEVICE_TOKENS (Expo Push Tokens for Android & iOS)
+CREATE TABLE USER_DEVICE_TOKENS (
+    device_token_id     NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             NUMBER(10) NOT NULL,
+    device_id           VARCHAR2(100) NOT NULL,
+    expo_push_token     VARCHAR2(255) NOT NULL UNIQUE,
+    platform            VARCHAR2(10) NOT NULL,
+    device_name         VARCHAR2(100),
+    is_active           CHAR(1) DEFAULT 'Y' NOT NULL,
+    last_used_at        TIMESTAMP,
+    created_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    updated_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT fk_dev_tokens_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
+    CONSTRAINT chk_dev_tokens_platform CHECK (platform IN ('ANDROID', 'IOS')),
+    CONSTRAINT chk_dev_tokens_active CHECK (is_active IN ('Y', 'N'))
+);
+
+-- 12. CREATE TABLE TRANSACTION_LOGS (Audit Trail & Retry Queue)
 CREATE TABLE TRANSACTION_LOGS (
     transaction_id      NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     mandate_id          NUMBER(10) NOT NULL,
@@ -189,10 +238,13 @@ CREATE TABLE TRANSACTION_LOGS (
     CONSTRAINT chk_tx_status CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED', 'RETRY_QUEUE'))
 );
 
--- 11. PERFORMANCE INDEXES
+-- 13. PERFORMANCE INDEXES
 CREATE INDEX idx_bio_user_device ON USER_BIOMETRICS(user_id, device_id, is_active);
 CREATE INDEX idx_rt_user_id ON REFRESH_TOKENS(user_id);
 CREATE INDEX idx_rt_admin_id ON REFRESH_TOKENS(admin_id);
 CREATE INDEX idx_mandates_cycle ON SUBSCRIPTION_MANDATES(billing_cycle_day, status);
+CREATE INDEX idx_ntf_user_read_created ON NOTIFICATIONS(user_id, is_read, created_at);
+CREATE INDEX idx_ntf_admin_read_created ON NOTIFICATIONS(admin_id, is_read, created_at);
+CREATE INDEX idx_dev_tokens_user_active ON USER_DEVICE_TOKENS(user_id, is_active);
 CREATE INDEX idx_tx_mandate_status ON TRANSACTION_LOGS(mandate_id, status);
 CREATE INDEX idx_tx_executed_at ON TRANSACTION_LOGS(executed_at);

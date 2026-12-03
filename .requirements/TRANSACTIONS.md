@@ -31,6 +31,7 @@ src/transactions/
 Dependencies:
 - `AccountsService` (`debitAccountAtomic`, `creditAccountAtomic`, `checkBalanceAdequacy`)
 - `BillersService` (`getBillerById`, Direct API inquiry)
+- `NotificationsService` (`send` — persists customer `TRANSACTION` e-receipt/failure alerts and `OPERATIONS` retry-queue alerts for `ADMIN_OPS` in `NOTIFICATIONS`)
 - `DirectApiClient` (`lib/direct-api-client.ts` with `Idempotency-Key` header & configurable timeout)
 - `Money` (`decimal.js` for all arithmetic & totals)
 
@@ -158,14 +159,17 @@ This service method is called by `SchedulerService` on Day-H and by the Retry Qu
         ├─ 200 OK:
         │     Update TRANSACTION_LOGS -> status='SUCCESS', responseCode='200'
         │     Update SUBSCRIPTION_MANDATES -> lastDetectedAmount = amount
+        │     Notify customer via NotificationsService.send (category='TRANSACTION', eventType='DEBIT_SUCCESS', dedupKey='tx:{id}:SUCCESS')
         ├─ 504 / Network Timeout / 5xx:
         │     Inside QueryRunner TX:
         │       AccountsService.creditAccountAtomic(queryRunner, mandate.accountId, totalDebited) // Refund reservation
         │       Update TRANSACTION_LOGS -> status='RETRY_QUEUE', responseCode='504', failureReason=...
+        │     Notify active ADMIN_OPS via NotificationsService.send (category='OPERATIONS', eventType='RETRY_QUEUE_ALERT')
         └─ 4xx Business Rejection (e.g. 400 Invalid Subscriber):
               Inside QueryRunner TX:
                 AccountsService.creditAccountAtomic(queryRunner, mandate.accountId, totalDebited) // Refund reservation
                 Update TRANSACTION_LOGS -> status='FAILED', responseCode='400', failureReason=...
+              Notify customer via NotificationsService.send (category='TRANSACTION', eventType='DEBIT_FAILED', dedupKey='tx:{id}:FAILED')
 ```
 
 > [!IMPORTANT]
