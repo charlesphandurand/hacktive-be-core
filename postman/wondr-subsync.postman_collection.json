@@ -541,7 +541,301 @@
         }
       ]
     },
-    { "name": "Billers", "item": [] },
+    {
+      "name": "Billers",
+      "item": [
+        {
+          "name": "Customer: List Active Billers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response envelope and fee strings are valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(Array.isArray(json.data)).to.eql(true);",
+                  "  json.data.forEach(function (b) {",
+                  "    pm.expect(b.fixedAmount).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "    pm.expect(b.bniFee).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/billers?category=STREAMING&page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "billers"],
+              "query": [
+                { "key": "category", "value": "STREAMING" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Customer: Get Biller By ID",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Biller DTO omits endpointUrl and formats money strings', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.endpointUrl).to.be.undefined;",
+                  "  pm.expect(json.data.bniFee).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/billers/{{billerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "billers", "{{billerId}}"]
+            }
+          }
+        },
+        {
+          "name": "Customer: Inquiry Bill",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Bill inquiry returns exact decimal strings', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.amount).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "  pm.expect(json.data.bniFee).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "  pm.expect(json.data.totalPayable).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerRefNumber\": \"512345678901\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/billers/{{billerId}}/inquiry",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "billers", "{{billerId}}", "inquiry"]
+            }
+          }
+        },
+        {
+          "name": "Admin: List All Billers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Admin list envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(Array.isArray(json.data)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/billers?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "billers"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Admin: Create Biller",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Created biller envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.fixedAmount).to.eql('320000.00');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billerCode\": \"CHATGPT_PLUS\",\n  \"displayName\": \"ChatGPT Plus\",\n  \"category\": \"SAAS\",\n  \"billingNature\": \"FIXED\",\n  \"fixedAmount\": \"320000.00\",\n  \"bniFee\": \"2000.00\",\n  \"merchantFee\": \"500.00\",\n  \"regexValidator\": \"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\\\.[a-zA-Z]{2,}$\",\n  \"endpointUrl\": \"https://api.partner.mock/v1/openai/charge\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/billers",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "billers"]
+            }
+          }
+        },
+        {
+          "name": "Admin: Update Biller",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Updated biller envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"displayName\": \"Spotify Premium Duo\",\n  \"fixedAmount\": \"71400.00\",\n  \"bniFee\": \"2000.00\",\n  \"merchantFee\": \"0.00\",\n  \"endpointUrl\": \"https://api.partner.mock/v2/spotify/charge\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/billers/{{billerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "billers", "{{billerId}}"]
+            }
+          }
+        },
+        {
+          "name": "Admin: Toggle Biller Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Status updated cleanly', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"MAINTENANCE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/billers/{{billerId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "billers", "{{billerId}}", "status"]
+            }
+          }
+        },
+        {
+          "name": "Admin: Soft-Deactivate Biller",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Biller soft-deactivated to INACTIVE', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.status).to.eql('INACTIVE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/billers/{{billerId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "billers", "{{billerId}}"]
+            }
+          }
+        }
+      ]
+    },
     { "name": "Subscriptions", "item": [] },
     { "name": "Notifications", "item": [] },
     { "name": "Transactions", "item": [] },
