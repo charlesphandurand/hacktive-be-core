@@ -1463,7 +1463,217 @@
         }
       ]
     },
-    { "name": "Transactions", "item": [] },
+    {
+      "name": "Transactions",
+      "item": [
+        {
+          "name": "List Customer Transaction History",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "pm.test('Customer transactions retrieved', function () {",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array');",
+                  "  if (json.data.length > 0) {",
+                  "    pm.environment.set('transactionId', String(json.data[0].transactionId));",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions?page=1&limit=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions"],
+              "query": [
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Customer Transaction E-Receipt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Receipt includes decimal amounts', function () {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d).to.have.property('amount');",
+                  "  pm.expect(d).to.have.property('feeAmount');",
+                  "  pm.expect(d).to.have.property('totalDebited');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/transactions/{{transactionId}}/receipt",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "transactions", "{{transactionId}}", "receipt"]
+            }
+          }
+        },
+        {
+          "name": "Admin Ops - Today Batch Execution Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Batch summary includes SLA & counts', function () {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d).to.have.property('counts');",
+                  "  pm.expect(d).to.have.property('slaSuccessRatePercent');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/transactions/batches/today",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "transactions", "batches", "today"]
+            }
+          }
+        },
+        {
+          "name": "Admin Ops - List Retry Queue",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "const json = pm.response.json();",
+                  "if (Array.isArray(json.data) && json.data.length > 0) {",
+                  "  pm.environment.set('transactionId', String(json.data[0].transactionId));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/transactions/retry-queue",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "transactions", "retry-queue"]
+            }
+          }
+        },
+        {
+          "name": "Admin Ops - Trigger Retry Queue Batch",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/transactions/retry-queue",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "transactions", "retry-queue"]
+            }
+          }
+        },
+        {
+          "name": "Admin Ops - Retry Single Transaction",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/transactions/{{transactionId}}/retry",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "transactions", "{{transactionId}}", "retry"]
+            }
+          }
+        },
+        {
+          "name": "Admin Ops - Customer Mandate & Transaction Audit Trail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Audit response excludes passwordHash', function () {",
+                  "  pm.expect(pm.response.text()).to.not.include('passwordHash');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/transactions/audit?cif={{cifNumber}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "transactions", "audit"],
+              "query": [{ "key": "cif", "value": "{{cifNumber}}" }]
+            }
+          }
+        }
+      ]
+    },
     { "name": "Scheduler", "item": [] },
     { "name": "Analytics", "item": [] }
   ]

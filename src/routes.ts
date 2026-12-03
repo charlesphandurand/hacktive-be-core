@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { AppError } from '../lib/errors';
 import { authenticate } from '../lib/middleware/authenticate';
-import { requireAdminRole, requireCustomer } from '../lib/middleware/authorize';
+import { requireAdminRole } from '../lib/middleware/authorize';
 import { sendSuccess } from '../lib/response';
 import authRouter from './auth/auth.route';
 import accountsRouter from './accounts/accounts.route';
@@ -11,6 +11,10 @@ import {
   customerNotificationsRouter,
 } from './notifications/notifications.route';
 import subscriptionsRouter from './subscriptions/subscriptions.route';
+import {
+  adminTransactionsRouter,
+  customerTransactionsRouter,
+} from './transactions/transactions.route';
 
 const apiV1Router = Router();
 
@@ -34,15 +38,10 @@ apiV1Router.use('/admin/billers', adminBillersRouter);
 apiV1Router.use('/subscriptions', subscriptionsRouter);
 apiV1Router.use('/notifications', customerNotificationsRouter);
 apiV1Router.use('/admin/notifications', adminNotificationsRouter);
+apiV1Router.use('/transactions', customerTransactionsRouter);
+apiV1Router.use('/admin/transactions', adminTransactionsRouter);
 
 // RBAC boundary guards for pending feature modules (replaced as each feature is built)
-apiV1Router.use(
-  '/admin/transactions',
-  authenticate,
-  requireAdminRole('ADMIN_OPS', 'SUPER_ADMIN'),
-  notImplementedHandler
-);
-
 const adminSchedulerGuard = Router();
 adminSchedulerGuard.use(authenticate);
 adminSchedulerGuard.get('/status', requireAdminRole('ADMIN_OPS', 'ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);

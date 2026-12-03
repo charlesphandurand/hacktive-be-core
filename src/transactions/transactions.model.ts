@@ -6,11 +6,22 @@ import {
   ManyToOne,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import { z } from 'zod';
 import { Decimal } from '../../lib/money';
 import { decimalTransformer } from '../../lib/oracle-transformers';
-import { SubscriptionMandateEntity } from '../subscriptions/subscriptions.model';
+import { PaginationMeta } from '../../lib/response';
+import { AccountStatus } from '../accounts/accounts.model';
+import { UserStatus } from '../auth/auth.model';
+import { BillerCategory } from '../billers/billers.model';
+import { MandateStatus, SubscriptionMandateEntity } from '../subscriptions/subscriptions.model';
 
-export type TransactionStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'RETRY_QUEUE';
+export const TRANSACTION_STATUSES = ['PENDING', 'SUCCESS', 'FAILED', 'RETRY_QUEUE'] as const;
+export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number];
+
+export const RETRY_QUEUE_FILTER_STATUSES = ['RETRY_QUEUE', 'FAILED'] as const;
+export type RetryQueueFilterStatus = (typeof RETRY_QUEUE_FILTER_STATUSES)[number];
+
+export const MAX_RETRY_COUNT = 3;
 
 @Entity({ name: 'TRANSACTION_LOGS' })
 export class TransactionLogEntity {
@@ -69,4 +80,174 @@ export class TransactionLogEntity {
   @ManyToOne(() => SubscriptionMandateEntity)
   @JoinColumn({ name: 'MANDATE_ID', referencedColumnName: 'mandateId' })
   mandate?: SubscriptionMandateEntity;
+}
+
+// =============================================================================
+// Zod Request Validation Schemas & DTOs
+// =============================================================================
+
+const dateQueryStringSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((val) => !Number.isNaN(Date.parse(val)), 'Must be a valid ISO date or datetime string');
+
+export const transactionIdParamSchema = z.object({
+  transactionId: z
+    .string()
+    .regex(/^[1-9]\d*$/, 'transactionId must be a positive integer')
+    .transform(Number),
+});
+
+export const listCustomerTransactionsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    status: z.enum(TRANSACTION_STATUSES).optional(),
+    mandateId: z.coerce.number().int().positive().optional(),
+    fromDate: dateQueryStringSchema.optional(),
+    toDate: dateQueryStringSchema.optional(),
+  })
+  .refine(
+    (val) => {
+      if (!val.fromDate || !val.toDate) {
+        return true;
+      }
+      return new Date(val.fromDate).getTime() <= new Date(val.toDate).getTime();
+    },
+    { message: 'fromDate must be less than or equal to toDate' }
+  );
+
+export const listRetryQueueQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  status: z.enum(RETRY_QUEUE_FILTER_STATUSES).optional(),
+});
+
+export const auditSearchQuerySchema = z
+  .object({
+    cif: z.string().trim().min(1).max(30).optional(),
+    accountNumber: z.string().trim().min(1).max(30).optional(),
+  })
+  .refine((val) => Boolean(val.cif || val.accountNumber), {
+    message: 'Either cif or accountNumber query parameter is required',
+  });
+
+export type ListCustomerTransactionsQueryDTO = z.infer<
+  typeof listCustomerTransactionsQuerySchema
+>;
+export type ListRetryQueueQueryDTO = z.infer<typeof listRetryQueueQuerySchema>;
+export type AuditSearchQueryDTO = z.infer<typeof auditSearchQuerySchema>;
+
+export interface TransactionDTO {
+  transactionId: number;
+  mandateId: number;
+  accountId: number | null;
+  accountNumber: string | null;
+  billerId: number | null;
+  billerCode: string | null;
+  billerName: string | null;
+  category: BillerCategory | null;
+  customerRefNumber: string | null;
+  amount: string;
+  feeAmount: string;
+  totalDebited: string;
+  status: TransactionStatus;
+  responseCode: string | null;
+  failureReason: string | null;
+  retryCount: number;
+  idempotencyKey: string;
+  executedAt: string;
+}
+
+export interface TransactionReceiptDTO extends TransactionDTO {
+  accountType: string | null;
+  currency: string | null;
+  billingCycleDay: number | null;
+}
+
+export interface PaginatedTransactionsResult {
+  data: TransactionDTO[];
+  meta: PaginationMeta;
+}
+
+export interface RetryQueueItemDTO extends TransactionDTO {
+  maxRetries: number;
+  remainingRetries: number;
+}
+
+export interface PaginatedRetryQueueResult {
+  data: RetryQueueItemDTO[];
+  meta: PaginationMeta;
+}
+
+export interface ExecuteMandateDebitInput {
+  mandateId: number;
+  idempotencyKey?: string;
+}
+
+export interface ProcessRetryQueueResultDTO {
+  processedCount: number;
+  succeededCount: number;
+  requeuedCount: number;
+  failedCount: number;
+  items: TransactionDTO[];
+}
+
+export interface BatchSummaryCountsDTO {
+  total: number;
+  pending: number;
+  success: number;
+  failed: number;
+  retryQueue: number;
+}
+
+export interface BatchSummaryDTO {
+  businessDateWib: string;
+  counts: BatchSummaryCountsDTO;
+  totalVolumeSettled: string;
+  totalBniFeeCollected: string;
+  slaSuccessRatePercent: string;
+}
+
+export interface AuditCustomerDTO {
+  userId: number;
+  cifNumber: string;
+  email: string;
+  fullName: string;
+  phoneNumber: string;
+  status: UserStatus;
+  createdAt: string;
+}
+
+export interface AuditAccountDTO {
+  accountId: number;
+  accountNumber: string;
+  accountType: string;
+  balance: string;
+  currency: string;
+  status: AccountStatus;
+  createdAt: string;
+}
+
+export interface AuditMandateDTO {
+  mandateId: number;
+  accountId: number;
+  billerId: number;
+  billerCode: string | null;
+  billerName: string | null;
+  customerRefNumber: string;
+  billingCycleDay: number;
+  biometricToken: string;
+  isBiometricVerified: boolean;
+  status: MandateStatus;
+  lastDetectedAmount: string;
+  createdAt: string;
+}
+
+export interface AuditTrailDTO {
+  customer: AuditCustomerDTO;
+  accounts: AuditAccountDTO[];
+  mandates: AuditMandateDTO[];
+  transactions: TransactionDTO[];
 }
