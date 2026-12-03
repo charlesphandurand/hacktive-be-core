@@ -8,6 +8,8 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { z } from 'zod';
+import { Decimal } from '../../lib/money';
 import { oracleBooleanTransformer } from '../../lib/oracle-transformers';
 import { AdminUserEntity, UserEntity } from '../auth/auth.model';
 
@@ -178,4 +180,216 @@ export class UserDeviceTokenEntity {
   @ManyToOne(() => UserEntity)
   @JoinColumn({ name: 'USER_ID', referencedColumnName: 'userId' })
   user?: UserEntity;
+}
+
+// =============================================================================
+// Zod Request Validation Schemas & DTOs
+// =============================================================================
+
+export const ADMIN_SEND_TARGET_TYPES = [
+  'CUSTOMER',
+  'ADMIN',
+  'ALL_CUSTOMERS',
+  'ALL_ADMINS',
+] as const;
+export type AdminSendTargetType = (typeof ADMIN_SEND_TARGET_TYPES)[number];
+
+export const notificationIdParamSchema = z.object({
+  notificationId: z
+    .string()
+    .regex(/^[1-9]\d*$/, 'notificationId must be a positive integer')
+    .transform(Number),
+});
+
+export const deviceTokenIdParamSchema = z.object({
+  deviceTokenId: z
+    .string()
+    .regex(/^[1-9]\d*$/, 'deviceTokenId must be a positive integer')
+    .transform(Number),
+});
+
+export const listNotificationsQuerySchema = z.object({
+  category: z.enum(NOTIFICATION_CATEGORIES).optional(),
+  isRead: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === 'true')),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const readAllBodySchema = z
+  .object({
+    category: z.enum(NOTIFICATION_CATEGORIES).optional(),
+  })
+  .optional()
+  .default({});
+
+export const updatePreferencesSchema = z.object({
+  daysBefore: z.number().int().min(0).max(14),
+  isEnabled: z.boolean(),
+  alertOnPriceHike: z.boolean(),
+});
+
+export const registerDeviceTokenSchema = z.object({
+  deviceId: z.string().trim().min(3).max(100),
+  expoPushToken: z
+    .string()
+    .trim()
+    .regex(/^Expo(nent)?PushToken\[[A-Za-z0-9\-_]+\]$/, 'Invalid Expo Push Token format'),
+  platform: z.enum(DEVICE_PLATFORMS),
+  deviceName: z.string().trim().min(1).max(100).optional(),
+});
+
+export const adminSendNotificationSchema = z
+  .object({
+    targetType: z.enum(ADMIN_SEND_TARGET_TYPES),
+    userId: z.number().int().positive().optional(),
+    adminId: z.number().int().positive().optional(),
+    category: z.enum(NOTIFICATION_CATEGORIES),
+    eventType: z
+      .string()
+      .trim()
+      .min(2)
+      .max(50)
+      .regex(/^[A-Z0-9_]+$/, 'eventType must be uppercase alphanumeric with underscores'),
+    title: z.string().trim().min(1).max(150),
+    body: z.string().trim().min(1).max(500),
+    referenceType: z.string().trim().max(30).optional(),
+    referenceId: z.string().trim().max(64).optional(),
+    metadata: z.record(z.unknown()).optional(),
+    channel: z.enum(NOTIFICATION_CHANNELS).default('BOTH'),
+    dedupKey: z.string().trim().min(1).max(100).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.targetType === 'CUSTOMER' && !val.userId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['userId'],
+        message: 'userId is required when targetType is CUSTOMER',
+      });
+    }
+    if (val.targetType === 'ADMIN' && !val.adminId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['adminId'],
+        message: 'adminId is required when targetType is ADMIN',
+      });
+    }
+  });
+
+export type ListNotificationsQueryDTO = z.infer<typeof listNotificationsQuerySchema>;
+export type UpdatePreferencesDTO = z.infer<typeof updatePreferencesSchema>;
+export type RegisterDeviceTokenDTO = z.infer<typeof registerDeviceTokenSchema>;
+export type AdminSendNotificationDTO = z.infer<typeof adminSendNotificationSchema>;
+
+export interface SendNotificationInput {
+  userId?: number | null;
+  adminId?: number | null;
+  category: NotificationCategory;
+  eventType: string;
+  title: string;
+  body: string;
+  referenceType?: string | null;
+  referenceId?: string | null;
+  metadata?: Record<string, unknown> | null;
+  channel?: NotificationChannel;
+  dedupKey?: string | null;
+}
+
+export interface BuildReminderInput {
+  userId: number;
+  mandateId: number;
+  billerDisplayName: string;
+  previousAmount: Decimal.Value;
+  upcomingAmount: Decimal.Value;
+  bniFee: Decimal.Value;
+  accountBalance: Decimal.Value;
+  daysBefore: number;
+  isEnabled: boolean;
+  alertOnPriceHike: boolean;
+  businessDateWib: string;
+}
+
+export interface NotificationDTO {
+  notificationId: number;
+  userId: number | null;
+  adminId: number | null;
+  category: NotificationCategory;
+  eventType: string;
+  title: string;
+  body: string;
+  referenceType: string | null;
+  referenceId: string | null;
+  metadata: Record<string, unknown> | null;
+  channel: NotificationChannel;
+  deliveryStatus: NotificationDeliveryStatus;
+  isRead: boolean;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface NotificationPreferenceDTO {
+  prefId: number;
+  userId: number;
+  daysBefore: number;
+  isEnabled: boolean;
+  alertOnPriceHike: boolean;
+  updatedAt: string;
+}
+
+export interface UserDeviceTokenDTO {
+  deviceTokenId: number;
+  userId: number;
+  deviceId: string;
+  expoPushToken: string;
+  platform: DevicePlatform;
+  deviceName: string | null;
+  isActive: boolean;
+  lastUsedAt: string | null;
+}
+
+export interface NotificationInboxResult {
+  data: {
+    unreadCount: number;
+    items: NotificationDTO[];
+  };
+  meta: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface ReadAllResultDTO {
+  updatedCount: number;
+  unreadCount: number;
+}
+
+export interface UpcomingPreviewItemDTO {
+  mandateId: number;
+  billerId: number;
+  billerCode: string;
+  billerName: string;
+  billingCycleDay: number;
+  estimatedAmount: string;
+  bniFee: string;
+  totalEstimated: string;
+  priceHikeDetected: boolean;
+  increasePercent: string;
+  balanceSufficient: boolean;
+}
+
+export interface UpcomingPreviewDTO {
+  preferences: NotificationPreferenceDTO;
+  items: UpcomingPreviewItemDTO[];
+}
+
+export interface AdminSendResultDTO {
+  targetType: AdminSendTargetType;
+  recipientCount: number;
+  sentCount: number;
+  deduplicatedCount: number;
+  notification?: NotificationDTO;
 }
