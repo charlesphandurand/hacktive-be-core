@@ -193,7 +193,7 @@ Base Prefix: `/api/v1/auth`
 2. **Actor Boundary Enforcement:**
    - `requireCustomer` returns `403 FORBIDDEN` if `req.auth.actorType !== 'CUSTOMER'`.
    - `requireAdminRole(...roles)` returns `403 FORBIDDEN` if `req.auth.actorType !== 'ADMIN'` or `!roles.includes(req.auth.role)`.
-3. **Default Customer Notification Profile:** When registering a new customer via `/customer/register`, create their default `NOTIFICATION_PREFERENCES` row (`daysBefore = 3`, `isEnabled = true`, `alertOnPriceHike = true`, `alertOnInactivity = true`) inside the same transaction.
+3. **Default Customer Notification Profile:** When registering a new customer via `/customer/register`, create their default `NOTIFICATION_PREFERENCES` row (`daysBefore = 3`, `isEnabled = true`, `alertOnPriceHike = true`) inside the same transaction.
 4. **No Password Leakage:** All queries returning user/admin DTOs MUST explicitly project safe fields and omit `passwordHash`.
 
 ---

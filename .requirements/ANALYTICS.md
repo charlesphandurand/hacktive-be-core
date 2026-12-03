@@ -12,7 +12,7 @@
 The `analytics` module gives BNI Business Admins (`ADMIN_BIZ`) and Super Admins (`SUPER_ADMIN`) real-time visibility into financial performance, partnership volume, and customer adoption KPIs:
 1. **Executive Fee-Based Income (FBI) & Revenue Summary (`FT-BIZ-01`):** Aggregates `TRANSACTION_LOGS.fee_amount` and principal `amount` for `SUCCESS` debits across daily or monthly time buckets, plus SLA success rate and comparison against business targets.
 2. **Biller Performance & Category Volume Ranking (`FT-BIZ-02`):** Ranks partner billers and categories (`STREAMING`, `UTILITIES`, `SAAS`, `TELCO`) by settled rupiah volume, FBI contribution, active mandate count, and transaction success ratio.
-3. **Mandate Adoption & Risk KPIs:** Tracks MVP success metrics from the Project Brief (`>= 60%` active users with `> 3` mandates, `>= 98.5%` Day-H success rate, `0%` biometric dispute rate, Zombie Subscription pause/flag rate).
+3. **Mandate Adoption & Risk KPIs:** Tracks MVP success metrics from the Project Brief (`>= 60%` active users with `> 3` mandates, `>= 98.5%` Day-H success rate, `0%` biometric dispute rate).
 4. **CSV Audit Export (`PB` Could-Have P3):** Streams RFC-4180 compliant CSV reports of settled/failed transactions and FBI breakdowns for finance reconciliation.
 
 ---
@@ -37,7 +37,7 @@ Shared utilities used:
 Read-only analytical aggregations over:
 - `TRANSACTION_LOGS` (`amount`, `fee_amount`, `total_debited`, `status`, `executed_at`)
 - `BILLERS` (`biller_id`, `biller_code`, `display_name`, `category`)
-- `SUBSCRIPTION_MANDATES` (`mandate_id`, `user_id`, `biller_id`, `status`, `is_biometric_verified`, `is_inactivity_flagged`)
+- `SUBSCRIPTION_MANDATES` (`mandate_id`, `user_id`, `biller_id`, `status`, `is_biometric_verified`)
 - `USERS` (`user_id`, `status`)
 
 ---
@@ -50,7 +50,7 @@ Base Prefix: `/api/v1/admin/analytics` (All routes require `authenticate` + `req
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/admin/analytics/fbi-summary` | `ADMIN_BIZ`, `SUPER_ADMIN` | Total & time-series Fee-Based Income (FBI) and volume (`FT-BIZ-01`) |
 | `GET` | `/api/v1/admin/analytics/billers` | `ADMIN_BIZ`, `SUPER_ADMIN` | Biller & category performance ranking (`FT-BIZ-02`) |
-| `GET` | `/api/v1/admin/analytics/mandates` | `ADMIN_BIZ`, `SUPER_ADMIN` | Adoption KPIs (active users >3 mandates, biometric coverage, inactivity flags) |
+| `GET` | `/api/v1/admin/analytics/mandates` | `ADMIN_BIZ`, `SUPER_ADMIN` | Adoption KPIs (active users >3 mandates, biometric coverage, mandate status breakdown) |
 | `GET` | `/api/v1/admin/analytics/export` | `ADMIN_BIZ`, `SUPER_ADMIN` | Download CSV audit report (`Content-Type: text/csv`) |
 
 ### 4.1 `GET /api/v1/admin/analytics/fbi-summary`
@@ -151,8 +151,7 @@ Base Prefix: `/api/v1/admin/analytics` (All routes require `authenticate` + `req
         "paused": 210,
         "terminated": 95
       },
-      "biometricVerifiedPercent": "100.00",
-      "inactivityFlaggedCount": 142
+      "biometricVerifiedPercent": "100.00"
     }
   }
   ```

@@ -145,8 +145,6 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     is_biometric_verified   CHAR(1) DEFAULT 'Y' NOT NULL,
     status                  VARCHAR2(15) DEFAULT 'ACTIVE' NOT NULL,
     last_detected_amount    NUMBER(15, 2) DEFAULT 0.00 NOT NULL,
-    last_activity_date      DATE,
-    is_inactivity_flagged   CHAR(1) DEFAULT 'N' NOT NULL,
     created_at              TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT fk_mandates_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
     CONSTRAINT fk_mandates_account FOREIGN KEY (account_id) REFERENCES ACCOUNTS(account_id),
@@ -154,7 +152,6 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     CONSTRAINT chk_mandates_cycle CHECK (billing_cycle_day BETWEEN 1 AND 31),
     CONSTRAINT chk_mandates_biometric CHECK (is_biometric_verified IN ('Y', 'N')),
     CONSTRAINT chk_mandates_status CHECK (status IN ('ACTIVE', 'PAUSED', 'TERMINATED')),
-    CONSTRAINT chk_mandates_inactivity CHECK (is_inactivity_flagged IN ('Y', 'N')),
     CONSTRAINT uq_user_biller_ref UNIQUE (user_id, biller_id, customer_ref_number)
 );
 
@@ -165,13 +162,11 @@ CREATE TABLE NOTIFICATION_PREFERENCES (
     days_before         NUMBER(2) DEFAULT 3 NOT NULL,
     is_enabled          CHAR(1) DEFAULT 'Y' NOT NULL,
     alert_on_price_hike CHAR(1) DEFAULT 'Y' NOT NULL,
-    alert_on_inactivity CHAR(1) DEFAULT 'Y' NOT NULL,
     updated_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
     CONSTRAINT chk_notif_days CHECK (days_before BETWEEN 0 AND 14),
     CONSTRAINT chk_notif_enabled CHECK (is_enabled IN ('Y', 'N')),
-    CONSTRAINT chk_notif_hike CHECK (alert_on_price_hike IN ('Y', 'N')),
-    CONSTRAINT chk_notif_inactivity CHECK (alert_on_inactivity IN ('Y', 'N'))
+    CONSTRAINT chk_notif_hike CHECK (alert_on_price_hike IN ('Y', 'N'))
 );
 
 -- 10. CREATE TABLE NOTIFICATIONS (General-Purpose Customer & Admin Inbox - Exclusive Arc)

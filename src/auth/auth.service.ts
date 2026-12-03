@@ -115,7 +115,6 @@ export class AuthService {
           daysBefore: 3,
           isEnabled: true,
           alertOnPriceHike: true,
-          alertOnInactivity: true,
         })
       );
 

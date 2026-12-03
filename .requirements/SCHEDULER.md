@@ -10,9 +10,8 @@
 ## 1. Feature Overview & Linked Requirements
 
 The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (WIB, UTC+7) using `node-cron`, and exposes protected Admin Operations endpoints so `ADMIN_OPS` can inspect job status or trigger batch runs manually during demos and operational recovery:
-1. **04:30 WIB — Zombie Subscription Inactivity Scanner:** Flags `ACTIVE` mandates whose `last_activity_date` is older than `45` days (`is_inactivity_flagged = 'Y'`).
-2. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies and inactivity flags, checks balance adequacy, and persists + dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`) so re-runs never send duplicate alerts.
-3. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
+1. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies, checks balance adequacy, and persists + dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`) so re-runs never send duplicate alerts.
+2. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
 
 ---
 
@@ -22,7 +21,7 @@ The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (W
 src/scheduler/
 ├── scheduler.route.ts       # /api/v1/admin/scheduler routes (ADMIN_OPS, SUPER_ADMIN) + node-cron bootstrapper
 ├── scheduler.controller.ts  # Request extraction -> SchedulerService -> sendSuccess()
-├── scheduler.service.ts     # runInactivityScan(), runReminderBatch(date), runDailyDebitBatch(date), lock guard
+├── scheduler.service.ts     # runReminderBatch(date), runDailyDebitBatch(date), lock guard
 └── scheduler.model.ts       # Zod query/body schemas (optional targetDate override for testing), JobRunSummaryDTO
 ```
 
@@ -38,8 +37,8 @@ Dependencies:
 ## 3. Database Entities & Constraints Involved
 
 The scheduler does not own a dedicated table; it orchestrates queries and updates across:
-- `SUBSCRIPTION_MANDATES` (`billing_cycle_day`, `status`, `is_biometric_verified`, `last_activity_date`, `is_inactivity_flagged`, `last_detected_amount`)
-- `NOTIFICATION_PREFERENCES` (`days_before`, `is_enabled`, `alert_on_price_hike`, `alert_on_inactivity`)
+- `SUBSCRIPTION_MANDATES` (`billing_cycle_day`, `status`, `is_biometric_verified`, `last_detected_amount`)
+- `NOTIFICATION_PREFERENCES` (`days_before`, `is_enabled`, `alert_on_price_hike`)
 - `NOTIFICATIONS` (persisted customer reminders with daily `dedup_key`, plus `OPERATIONS` summary/retry alerts for `ADMIN_OPS`)
 - `BILLERS` (`status = 'ACTIVE'` circuit-breaker check, `billing_nature`, `fixed_amount`, `bni_fee`, `endpoint_url`)
 - `ACCOUNTS` (`status = 'ACTIVE'`, `balance`)
@@ -54,7 +53,6 @@ Base Prefix: `/api/v1/admin/scheduler` (All routes require `authenticate` + `req
 | Method | Path | Allowed Roles | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/v1/admin/scheduler/status` | `ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN` | View cron enablement, timezone (`Asia/Jakarta`), active locks, and last run summaries |
-| `POST` | `/api/v1/admin/scheduler/run-inactivity-scan` | `ADMIN_OPS`, `SUPER_ADMIN` | Manually execute the >45-day Zombie Subscription scanner |
 | `POST` | `/api/v1/admin/scheduler/run-reminders` | `ADMIN_OPS`, `SUPER_ADMIN` | Manually run `05:00 WIB` H-X reminder dispatcher (supports optional `targetDate` `YYYY-MM-DD`) |
 | `POST` | `/api/v1/admin/scheduler/run-debits` | `ADMIN_OPS`, `SUPER_ADMIN` | Manually run Day-H auto-debit batch (supports optional `targetDate` `YYYY-MM-DD`) |
 
@@ -77,7 +75,6 @@ Base Prefix: `/api/v1/admin/scheduler` (All routes require `authenticate` + `req
       "notificationsSent": 10,
       "skippedSilentMode": 2,
       "priceHikeWarnings": 1,
-      "inactivityWarnings": 3,
       "failures": 0
     }
   }
@@ -116,7 +113,6 @@ Base Prefix: `/api/v1/admin/scheduler` (All routes require `authenticate` + `req
 ### 5.1 Cron Schedule (`Asia/Jakarta`)
 | Job | Cron Expression | WIB Time | Method |
 | :--- | :--- | :--- | :--- |
-| Zombie Inactivity Scan | `30 4 * * *` | 04:30 WIB | `schedulerService.runInactivityScan()` |
 | Flexible H-X Reminders | `0 5 * * *` | 05:00 WIB | `schedulerService.runReminderBatch()` |
 | Day-H Auto-Debit Runner | `15 5 * * *` | 05:15 WIB | `schedulerService.runDailyDebitBatch()` |
 
@@ -142,7 +138,7 @@ const idempotencyKey = `subsync-m${mandate.mandateId}-${periodKey}`;
    - `mandate.isBiometricVerified !== true`
    - `biller.status !== 'ACTIVE'` (`MAINTENANCE` or `INACTIVE` — `FT-BIL-03`)
    - `account.status !== 'ACTIVE'` (`DORMANT` or `BLOCKED`)
-2. **In-Process Overlap Guard:** Maintain an `activeLocks` Set (`'DAILY_REMINDERS'`, `'DAILY_AUTO_DEBIT'`, `'INACTIVITY_SCAN'`). If a job is already running, throw `409 JOB_ALREADY_RUNNING` on manual trigger or log & skip on cron tick.
+2. **In-Process Overlap Guard:** Maintain an `activeLocks` Set (`'DAILY_REMINDERS'`, `'DAILY_AUTO_DEBIT'`). If a job is already running, throw `409 JOB_ALREADY_RUNNING` on manual trigger or log & skip on cron tick.
 3. **Test Environment Safety:** Never register `node-cron` timers when `NODE_ENV === 'test'` or `SCHEDULER_ENABLED !== 'true'`. Tests invoke `POST /api/v1/admin/scheduler/run-*` or service methods directly.
 
 ---
@@ -170,5 +166,4 @@ const idempotencyKey = `subsync-m${mandate.mandateId}-${periodKey}`;
 | `TC-SCH-04` | `FT-SCH-03` | Run Day-H debit batch a second time for the same `targetDate` | `skippedAlreadySettled` increments; account balance is NOT deducted a second time |
 | `TC-SCH-05` | `FT-BIL-03` | Biller is in `MAINTENANCE`; run Day-H debit batch on its `billing_cycle_day` | Mandate is skipped cleanly; no `TRANSACTION_LOGS` entry created |
 | `TC-SCH-06` | `FT-MND-02` | Run Day-H debit batch on `targetDate: "2026-02-28"` with mandate having `billingCycleDay = 31` | Mandate is matched and executed on Feb 28 (month-end clamping works) |
-| `TC-SCH-07` | Inactivity | Run `POST /api/v1/admin/scheduler/run-inactivity-scan` when `lastActivityDate` is 50 days ago | Sets `isInactivityFlagged = true` on stale mandate; leaves recent mandates `false` |
 | `TC-SCH-08` | RBAC | `CUSTOMER` or `ADMIN_BIZ` calls `POST /api/v1/admin/scheduler/run-debits` | `403 FORBIDDEN` |

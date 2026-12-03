@@ -1,7 +1,7 @@
 # FEATURE GUIDE: GENERAL NOTIFICATIONS HUB & SMART SUBSCRIPTION ALERTS (`NOTIFICATIONS`)
 
 > **Module:** `MOD-05: General Notifications Hub & Smart Anomaly Alerts`  
-> **Feature IDs:** `FT-NTF-01`, `FT-NTF-03` *(plus Inactivity Alert from User Journey & General Customer/Admin Notification Inbox)*  
+> **Feature IDs:** `FT-NTF-01`, `FT-NTF-03` *(plus General Customer & Admin Notification Inbox & Expo Push Delivery)*  
 > **Backlog IDs:** `PB-NTF-01`, `PB-NTF-02`  
 > **Target Frontends:** `wondr by BNI` Mobile App (React Native) & `wondr SubSync Operations Portal` (React.js Web)
 
@@ -20,11 +20,10 @@ The `notifications` module is architected in **two cleanly separated layers**:
 ### Layer B — Subscription Early-Warning Preferences & Anomaly Helpers (MVP Scope)
 5. **Customizable Early-Warning Setting (`FT-NTF-01`):** Customers configure their subscription reminder lead time (`daysBefore`: `0` to `14`, default `3` = `H-3`) or mute subscription reminders (`isEnabled = false` = Silent Auto-Debit) in `NOTIFICATION_PREFERENCES`.
 6. **Price Hike Anomaly Detection (`FT-NTF-03`):** Evaluates whether a `DYNAMIC` biller's upcoming invoice exceeds `lastDetectedAmount` by **strictly more than 20%** (`> 20.00%`) using `decimal.js`, flagging the reminder if `alertOnPriceHike = true`.
-7. **Zombie Subscription Inactivity Warning:** Flags mandates unused for `> 45` days (`isInactivityFlagged = true`) inside reminder payloads when `alertOnInactivity = true`, giving customers one-tap Pause/Cancel deep links.
 
 > [!NOTE]
 > **MVP Scope Alignment (`NOTIFICATION_PREFERENCES` vs `NOTIFICATIONS`):**
-> - `NOTIFICATION_PREFERENCES` (`1:1` per customer, `UNIQUE(USER_ID)`) governs **subscription recurring reminder** settings (`daysBefore`, `isEnabled`, `alertOnPriceHike`, `alertOnInactivity`). Per-mandate overrides are deferred to Phase 2.
+> - `NOTIFICATION_PREFERENCES` (`1:1` per customer, `UNIQUE(USER_ID)`) governs **subscription recurring reminder** settings (`daysBefore`, `isEnabled`, `alertOnPriceHike`). Per-mandate overrides are deferred to Phase 2.
 > - `NOTIFICATIONS` (`1:N` per customer or admin via Exclusive Arc) is **domain-agnostic** and stores all inbox/pushed notifications across the entire platform. Critical `SECURITY`, `TRANSACTION` (e-receipt/debit failure), `OPERATIONS`, and `SYSTEM` notifications are persisted regardless of Silent Auto-Debit mode.
 
 ---
@@ -77,7 +76,6 @@ Shared utilities used:
 | `DAYS_BEFORE` | `NUMBER(2)` | `DEFAULT 3`, `CHECK (days_before BETWEEN 0 AND 14)` | `0` = Day-H, `1..14` = `H-X` |
 | `IS_ENABLED` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'Y'`, `CHECK ('Y','N')` | `false` = Silent Auto-Debit / Mute |
 | `ALERT_ON_PRICE_HIKE` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'Y'`, `CHECK ('Y','N')` | Price hike alert opt-in |
-| `ALERT_ON_INACTIVITY` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'Y'`, `CHECK ('Y','N')` | Zombie sub alert opt-in |
 | `UPDATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Updated on every `PUT` |
 
 ### 3.3 Table: `USER_DEVICE_TOKENS` (Expo Push Tokens for Android & iOS)
@@ -108,8 +106,8 @@ Shared utilities used:
 | `PATCH` | `/api/v1/notifications/:notificationId/read` | `CUSTOMER` | Mark a single owned notification as read (`isRead: true`, sets `readAt`) |
 | `PATCH` | `/api/v1/notifications/read-all` | `CUSTOMER` | Mark all unread notifications for the customer as read (optional body `{ category }`) |
 | `GET` | `/api/v1/notifications/preferences` | `CUSTOMER` | Fetch customer's subscription reminder & anomaly preferences (auto-provisions default `H-3` if missing) |
-| `PUT` | `/api/v1/notifications/preferences` | `CUSTOMER` | Update `daysBefore`, `isEnabled`, `alertOnPriceHike`, `alertOnInactivity` (`FT-NTF-01`) |
-| `GET` | `/api/v1/notifications/upcoming-preview` | `CUSTOMER` | Live preview of upcoming subscription reminders, price-hike flags, inactivity warnings, and balance sufficiency |
+| `PUT` | `/api/v1/notifications/preferences` | `CUSTOMER` | Update `daysBefore`, `isEnabled`, `alertOnPriceHike` (`FT-NTF-01`) |
+| `GET` | `/api/v1/notifications/upcoming-preview` | `CUSTOMER` | Live preview of upcoming subscription reminders, price-hike flags, and balance sufficiency |
 | `PUT` | `/api/v1/notifications/device-tokens` | `CUSTOMER` | Register or refresh an Expo Push Token (`ANDROID` \| `IOS`) for the authenticated customer |
 | `GET` | `/api/v1/notifications/device-tokens` | `CUSTOMER` | List active registered Expo device push tokens for the authenticated customer |
 | `DELETE` | `/api/v1/notifications/device-tokens/:deviceTokenId` | `CUSTOMER` | Soft-deactivate (`isActive = false`) an owned device push token (called on mobile logout) |
@@ -148,7 +146,7 @@ Shared utilities used:
           "category": "SUBSCRIPTION",
           "eventType": "MANDATE_REMINDER",
           "title": "Upcoming Auto-Debit: Netflix Standard",
-          "body": "Rp 186.000 will be debited in 3 days. Warning: unused for 50 days.",
+          "body": "Rp 186.000 will be debited in 3 days for Netflix Standard.",
           "referenceType": "MANDATE",
           "referenceId": "2",
           "metadata": {
@@ -203,7 +201,6 @@ Shared utilities used:
     "daysBefore": 3,
     "isEnabled": true,
     "alertOnPriceHike": true,
-    "alertOnInactivity": true,
     "updatedAt": "2026-12-01T01:00:00.000Z"
   }
 }
@@ -216,7 +213,6 @@ Shared utilities used:
     daysBefore: z.number().int().min(0).max(14),
     isEnabled: z.boolean(),
     alertOnPriceHike: z.boolean(),
-    alertOnInactivity: z.boolean(),
   })
   ```
 - **Flow:** Upsert `NOTIFICATION_PREFERENCES` for `req.auth.sub`, update `updatedAt`, return updated DTO. Reject `daysBefore < 0`, `daysBefore > 14`, or non-integer with `400 VALIDATION_ERROR`.
@@ -300,9 +296,8 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
 1. Respect `NOTIFICATION_PREFERENCES.isEnabled`: if `false`, **skip** creating/sending the reminder (Silent Auto-Debit mode; Day-H debit still executes automatically).
 2. Determine upcoming amount (`fixedAmount` if `FIXED`, or `directApiClient.inquiryBill` if `DYNAMIC`).
 3. Check `isPriceHike` if `alertOnPriceHike === true`.
-4. Check `mandate.isInactivityFlagged` if `alertOnInactivity === true`.
-5. Check balance adequacy (`Money.gte(account.balance, totalEstimated)`) to include `"balanceSufficient": true | false`.
-6. Persist & dispatch via `notificationsService.send(...)` with:
+4. Check balance adequacy (`Money.gte(account.balance, totalEstimated)`) to include `"balanceSufficient": true | false`.
+5. Persist & dispatch via `notificationsService.send(...)` with:
    - `userId`: `mandate.userId`
    - `category`: `'SUBSCRIPTION'`
    - `eventType`: `'MANDATE_REMINDER'` *(or `'PRICE_HIKE_ALERT'` when price hike is flagged)*
@@ -314,7 +309,6 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
      {
        "flags": {
          "priceHikeDetected": false,
-         "inactivityFlagged": true,
          "balanceSufficient": true
        },
        "estimatedAmount": "186000.00",
@@ -344,8 +338,8 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
   - Tapping an item calls `PATCH /api/v1/notifications/:notificationId/read` and routes using `referenceType` + `referenceId` (e.g., `MANDATE` -> Mandate Detail, `TRANSACTION` -> E-Receipt).
   - "Mark all as read" calls `PATCH /api/v1/notifications/read-all`.
 - **Subscription Notification Preferences Screen (`PB-NTF-02`):**
-  - Fetch `GET /api/v1/notifications/preferences` on mount; save via `PUT /api/v1/notifications/preferences` (`daysBefore` `0..14`, `isEnabled` Silent Auto-Debit toggle, `alertOnPriceHike`, `alertOnInactivity`).
-- **Actionable Push Notification Handling:** When Expo Push delivers a `SUBSCRIPTION` reminder with `inactivityFlagged: true` or `priceHikeDetected: true`, tapping **Pause** or **Cancel** navigates directly to the mandate detail or calls `PATCH /api/v1/subscriptions/:mandateId/status`.
+  - Fetch `GET /api/v1/notifications/preferences` on mount; save via `PUT /api/v1/notifications/preferences` (`daysBefore` `0..14`, `isEnabled` Silent Auto-Debit toggle, `alertOnPriceHike`).
+- **Actionable Push Notification Handling:** When Expo Push delivers a `SUBSCRIPTION` reminder (including `priceHikeDetected: true` or `balanceSufficient: false`), tapping **Pause** or **Cancel** navigates directly to the mandate detail or calls `PATCH /api/v1/subscriptions/:mandateId/status`.
 - **Expo Push Setup (`expo-notifications` + `expo-device` for Android & iOS):**
   - After login on a physical device, request OS permissions (`Notifications.requestPermissionsAsync()`) and fetch the token via `Notifications.getExpoPushTokenAsync({ projectId })`.
   - Register the token with `PUT /api/v1/notifications/device-tokens` (`deviceId`, `expoPushToken`, `platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID'`, `deviceName`). Subscribe to `Notifications.addPushTokenListener` to re-sync rotated tokens, and call `DELETE /api/v1/notifications/device-tokens/:deviceTokenId` on logout.
@@ -364,14 +358,14 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
 ## 7. How to Test (`Jest` + `Supertest`)
 
 ### Test Files
-- `test/unit/notifications.service.test.ts` — Exact `+20%` boundary math via `decimal.js`, silent mode suppression, inactivity + price hike flag composition, `send()` Exclusive Arc validation, `dedupKey` idempotency, push failure graceful persistence (`deliveryStatus = 'FAILED'`).
+- `test/unit/notifications.service.test.ts` — Exact `+20%` boundary math via `decimal.js`, silent mode suppression, price hike & balance adequacy flag composition, `send()` Exclusive Arc validation, `dedupKey` idempotency, push failure graceful persistence (`deliveryStatus = 'FAILED'`).
 - `test/integration/notifications.integration.test.ts` — Customer inbox (`GET`, `GET /:id`, `PATCH /:id/read`, `PATCH /read-all`), Admin inbox & `POST /admin/notifications/send` (targeted + broadcast), `GET`/`PUT` preferences, Zod validation, cross-user & customer/admin RBAC isolation.
 
 ### Required Test Case Matrix
 
 | Test ID | Traces To | Scenario | Expected Outcome |
 | :--- | :--- | :--- | :--- |
-| `TC-NTF-01` | `FT-NTF-01` | Customer calls `GET /api/v1/notifications/preferences` | `200 OK`, returns `daysBefore`, `isEnabled`, `alertOnPriceHike`, `alertOnInactivity` |
+| `TC-NTF-01` | `FT-NTF-01` | Customer calls `GET /api/v1/notifications/preferences` | `200 OK`, returns `daysBefore`, `isEnabled`, `alertOnPriceHike` |
 | `TC-NTF-02` | `FT-NTF-01` | Customer updates preferences (`daysBefore: 2, isEnabled: true`) via `PUT` | `200 OK`, persisted with updated `updatedAt` |
 | `TC-NTF-03` | `FT-NTF-01` | Customer sets `isEnabled: false` (Silent Auto-Debit) | `200 OK`, reminder dispatcher skips subscription reminder while Day-H debit and critical inbox alerts remain unaffected |
 | `TC-NTF-04` | `FT-NTF-01` | Customer submits `daysBefore: -1` or `daysBefore: 15` | `400 VALIDATION_ERROR` |

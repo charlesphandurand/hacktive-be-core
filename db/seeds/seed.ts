@@ -257,7 +257,6 @@ export async function runSeed(): Promise<void> {
           daysBefore: 3,
           isEnabled: true,
           alertOnPriceHike: true,
-          alertOnInactivity: true,
         })
       );
     }
@@ -269,7 +268,6 @@ export async function runSeed(): Promise<void> {
           daysBefore: 2,
           isEnabled: true,
           alertOnPriceHike: true,
-          alertOnInactivity: false,
         })
       );
     }
@@ -329,8 +327,6 @@ export async function runSeed(): Promise<void> {
           isBiometricVerified: true,
           status: 'ACTIVE',
           lastDetectedAmount: Money.from('54990.00'),
-          lastActivityDate: daysAgo(10),
-          isInactivityFlagged: false,
         })
       );
     }
@@ -354,8 +350,6 @@ export async function runSeed(): Promise<void> {
           isBiometricVerified: true,
           status: 'ACTIVE',
           lastDetectedAmount: Money.from('186000.00'),
-          lastActivityDate: daysAgo(50),
-          isInactivityFlagged: true,
         })
       );
     }
@@ -379,8 +373,6 @@ export async function runSeed(): Promise<void> {
           isBiometricVerified: true,
           status: 'ACTIVE',
           lastDetectedAmount: Money.from('1850000.00'),
-          lastActivityDate: daysAgo(2),
-          isInactivityFlagged: false,
         })
       );
     }
@@ -430,7 +422,7 @@ export async function runSeed(): Promise<void> {
           category: 'SUBSCRIPTION',
           eventType: 'MANDATE_REMINDER',
           title: 'Upcoming Auto-Debit: Netflix Standard',
-          body: 'Rp 186.000 will be debited in 3 days. Warning: unused for 50 days.',
+          body: 'Rp 186.000 will be debited in 3 days for Netflix Standard.',
           referenceType: 'MANDATE',
           referenceId: String(mNetflix.mandateId),
           metadataJson: JSON.stringify({

@@ -250,7 +250,7 @@ export class InMemoryAuthStore {
     });
 
     this.insertNotifPref({ userId: dimas.userId, daysBefore: 3 });
-    this.insertNotifPref({ userId: ratna.userId, daysBefore: 2, alertOnInactivity: false });
+    this.insertNotifPref({ userId: ratna.userId, daysBefore: 2 });
 
     const budi = this.insertAdmin({
       username: 'budi.ops',
@@ -346,7 +346,6 @@ export class InMemoryAuthStore {
       daysBefore: input.daysBefore ?? 3,
       isEnabled: input.isEnabled ?? true,
       alertOnPriceHike: input.alertOnPriceHike ?? true,
-      alertOnInactivity: input.alertOnInactivity ?? true,
       updatedAt: input.updatedAt ?? new Date(),
     });
     this.notificationPreferences.push(entity);

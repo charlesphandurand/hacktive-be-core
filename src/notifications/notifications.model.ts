@@ -64,15 +64,6 @@ export class NotificationPreferenceEntity {
   })
   alertOnPriceHike!: boolean;
 
-  @Column({
-    name: 'ALERT_ON_INACTIVITY',
-    type: 'char',
-    length: 1,
-    default: 'Y',
-    transformer: oracleBooleanTransformer,
-  })
-  alertOnInactivity!: boolean;
-
   @UpdateDateColumn({ name: 'UPDATED_AT', type: 'timestamp' })
   updatedAt!: Date;
 
