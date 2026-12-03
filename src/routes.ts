@@ -5,6 +5,7 @@ import { requireAdminRole, requireCustomer } from '../lib/middleware/authorize';
 import { sendSuccess } from '../lib/response';
 import authRouter from './auth/auth.route';
 import accountsRouter from './accounts/accounts.route';
+import { adminBillersRouter, customerBillersRouter } from './billers/billers.route';
 
 const apiV1Router = Router();
 
@@ -23,19 +24,12 @@ apiV1Router.get('/', (_req: Request, res: Response) => {
 // Implemented feature modules
 apiV1Router.use('/auth', authRouter);
 apiV1Router.use('/accounts', accountsRouter);
+apiV1Router.use('/billers', customerBillersRouter);
+apiV1Router.use('/admin/billers', adminBillersRouter);
 
 // RBAC boundary guards for pending feature modules (replaced as each feature is built)
 apiV1Router.use('/subscriptions', authenticate, requireCustomer, notImplementedHandler);
 apiV1Router.use('/notifications', authenticate, requireCustomer, notImplementedHandler);
-
-const adminBillersGuard = Router();
-adminBillersGuard.use(authenticate);
-adminBillersGuard.get('/', requireAdminRole('ADMIN_OPS', 'ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);
-adminBillersGuard.patch('/:billerId/status', requireAdminRole('ADMIN_OPS', 'ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);
-adminBillersGuard.post('/', requireAdminRole('ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);
-adminBillersGuard.put('/:billerId', requireAdminRole('ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);
-adminBillersGuard.delete('/:billerId', requireAdminRole('ADMIN_BIZ', 'SUPER_ADMIN'), notImplementedHandler);
-apiV1Router.use('/admin/billers', adminBillersGuard);
 
 apiV1Router.use(
   '/admin/transactions',
