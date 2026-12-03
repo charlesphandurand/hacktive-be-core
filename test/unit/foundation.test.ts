@@ -49,9 +49,9 @@ describe('Foundation: Money (decimal.js), Transformers, DB Config & HTTP Bootstr
     });
   });
 
-  describe('TypeORM DataSource & 9-Entity Registry', () => {
-    it('registers all 9 Oracle entities with synchronize strictly disabled', () => {
-      expect(ALL_ENTITIES).toHaveLength(9);
+  describe('TypeORM DataSource & 11-Entity Registry', () => {
+    it('registers all 11 Oracle entities with synchronize strictly disabled', () => {
+      expect(ALL_ENTITIES).toHaveLength(11);
       expect(AppDataSource.options.type).toBe('oracle');
       expect(AppDataSource.options.synchronize).toBe(false);
       expect(AppDataSource.options.migrationsTableName).toBe('TYPEORM_MIGRATIONS');

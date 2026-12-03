@@ -11,13 +11,14 @@
 The **wondr SubSync** database serves as the single source of truth for separated mobile customer and internal web admin authentication, asymmetric device biometric public keys, JWT refresh token sessions, partner biller catalogs, customer auto-debit mandates, customizable reminder preferences, and immutable recurring transaction audit logs.
 
 ### Core Design Principles
-1. **Normalized 9-Table Schema (3NF):**
-   - Authoritative table count is **9 tables**: `USERS`, `ADMIN_USERS`, `USER_BIOMETRICS`, `REFRESH_TOKENS`, `ACCOUNTS`, `BILLERS`, `SUBSCRIPTION_MANDATES`, `NOTIFICATION_PREFERENCES`, and `TRANSACTION_LOGS`. *(Note: Earlier backlog spreadsheets referenced 8 tables prior to adding `USER_BIOMETRICS`; this 9-table schema is authoritative.)*
-2. **Domain Isolation & Exclusive Arc:** Mobile banking customers (`USERS`) and internal BNI web portal staff (`ADMIN_USERS`) are stored in separate tables. `REFRESH_TOKENS` enforces an Exclusive Arc (`chk_rt_owner`) so every session belongs to **either** a customer **or** an admin, never both and never neither.
-3. **Oracle 23ai Native Standards:** Uses `NUMBER(x,y)`, `VARCHAR2(n)`, `TIMESTAMP`, `DATE`, `CHAR(1)` boolean flags (`'Y'` / `'N'`), and `GENERATED ALWAYS AS IDENTITY` surrogate primary keys.
+1. **Normalized 11-Table Schema (3NF):**
+   - Authoritative table count is **11 tables**: `USERS`, `ADMIN_USERS`, `USER_BIOMETRICS`, `REFRESH_TOKENS`, `ACCOUNTS`, `BILLERS`, `SUBSCRIPTION_MANDATES`, `NOTIFICATION_PREFERENCES`, `NOTIFICATIONS`, `USER_DEVICE_TOKENS`, and `TRANSACTION_LOGS`. *(Note: Evolved from the original 9-table SRD by adding the general-purpose `NOTIFICATIONS` inbox/delivery table for both customers & admins and `USER_DEVICE_TOKENS` for Expo Push delivery on Android & iOS, while preserving `NOTIFICATION_PREFERENCES` for MVP subscription reminders.)*
+2. **Domain Isolation & Exclusive Arc:** Mobile banking customers (`USERS`) and internal BNI web portal staff (`ADMIN_USERS`) are stored in separate tables. Both `REFRESH_TOKENS` (`chk_rt_owner`) and `NOTIFICATIONS` (`chk_ntf_owner`) enforce an Exclusive Arc so every session or notification belongs to **either** a customer **or** an admin, never both and never neither.
+3. **Oracle 23ai Native Standards:** Uses `NUMBER(x,y)`, `VARCHAR2(n)`, `CLOB`, `TIMESTAMP`, `DATE`, `CHAR(1)` boolean flags (`'Y'` / `'N'`), and `GENERATED ALWAYS AS IDENTITY` surrogate primary keys.
 4. **Strict Money Representation:** Monetary columns use `NUMBER(15, 2)` or `NUMBER(8, 2)`. In TypeORM, these map to `decimal.js` `Decimal` instances via `decimalTransformer` (never native JS `number`).
 5. **MVP Feasibility:** Auto-debits draw directly from `ACCOUNTS.balance`. Smart *Bill Pocket* sub-accounts are deferred to Phase 2.
-6. **1:1 Notification Preferences (MVP Scope):** `NOTIFICATION_PREFERENCES` has a `UNIQUE` constraint on `user_id` (one preference profile per customer). Per-mandate overrides are deferred to Phase 2.
+6. **1:1 Notification Preferences (MVP Scope):** `NOTIFICATION_PREFERENCES` has a `UNIQUE` constraint on `user_id` (one subscription reminder preference profile per customer). Per-mandate overrides are deferred to Phase 2.
+7. **General-Purpose Notifications & Expo Push Delivery:** `NOTIFICATIONS` stores persistent in-app & outbound notification records for any domain (`SUBSCRIPTION`, `TRANSACTION`, `SECURITY`, `OPERATIONS`, `SYSTEM`, `PROMO`) across both customers and admins, with polymorphic entity references (`reference_type` / `reference_id`) and optional `dedup_key` idempotency. `USER_DEVICE_TOKENS` stores customer Expo Push Tokens (`ANDROID` / `IOS`) used by `lib/push-notifier.ts` to deliver real lock-screen push notifications via the Expo Push Service (which routes to FCM for Android and APNs for iOS).
 
 ---
 
@@ -30,6 +31,9 @@ erDiagram
     ADMIN_USERS ||--o{ REFRESH_TOKENS : "holds admin session"
     USERS ||--o{ ACCOUNTS : "owns operational account"
     USERS ||--|| NOTIFICATION_PREFERENCES : "configures H-X alerts"
+    USERS ||--o{ NOTIFICATIONS : "receives customer inbox alerts"
+    USERS ||--o{ USER_DEVICE_TOKENS : "registers Expo push tokens"
+    ADMIN_USERS ||--o{ NOTIFICATIONS : "receives admin inbox alerts"
     USERS ||--o{ SUBSCRIPTION_MANDATES : "authorizes mandate"
     ACCOUNTS ||--o{ SUBSCRIPTION_MANDATES : "funds auto-debit"
     BILLERS ||--o{ SUBSCRIPTION_MANDATES : "is billed under"
@@ -131,6 +135,38 @@ erDiagram
         TIMESTAMP updated_at
     }
 
+    NOTIFICATIONS {
+        NUMBER notification_id PK
+        NUMBER user_id FK
+        NUMBER admin_id FK
+        VARCHAR2 category
+        VARCHAR2 event_type
+        VARCHAR2 title
+        VARCHAR2 body
+        VARCHAR2 reference_type
+        VARCHAR2 reference_id
+        CLOB metadata_json
+        VARCHAR2 channel
+        VARCHAR2 delivery_status
+        CHAR is_read
+        TIMESTAMP read_at
+        VARCHAR2 dedup_key UK
+        TIMESTAMP created_at
+    }
+
+    USER_DEVICE_TOKENS {
+        NUMBER device_token_id PK
+        NUMBER user_id FK
+        VARCHAR2 device_id
+        VARCHAR2 expo_push_token UK
+        VARCHAR2 platform
+        VARCHAR2 device_name
+        CHAR is_active
+        TIMESTAMP last_used_at
+        TIMESTAMP created_at
+        TIMESTAMP updated_at
+    }
+
     TRANSACTION_LOGS {
         NUMBER transaction_id PK
         NUMBER mandate_id FK
@@ -148,7 +184,7 @@ erDiagram
 
 ---
 
-## 3. Data Dictionary (All 9 Tables)
+## 3. Data Dictionary (All 11 Tables)
 
 ### 3.1 `USERS` (Mobile Bank Customers)
 Stores customer identities for the `wondr by BNI` mobile application.
@@ -263,8 +299,8 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 
 - **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (user_id, biller_id, customer_ref_number)`.
 
-### 3.8 `NOTIFICATION_PREFERENCES` (Customer Reminder Settings)
-1:1 customer preferences for early-warning reminders and smart anomaly alerts.
+### 3.8 `NOTIFICATION_PREFERENCES` (Customer Subscription Reminder Settings)
+1:1 customer preferences for subscription early-warning reminders (`FT-NTF-01`) and smart anomaly alerts (`FT-NTF-03`).
 
 | Column | Oracle Type | Constraints | Description |
 | :--- | :--- | :--- | :--- |
@@ -276,7 +312,47 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 | `ALERT_ON_INACTIVITY` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (alert_on_inactivity IN ('Y', 'N'))` | Enable Zombie Subscription warnings |
 | `UPDATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Last modification timestamp |
 
-### 3.9 `TRANSACTION_LOGS` (Audit Trail & Retry Queue)
+### 3.9 `NOTIFICATIONS` (General-Purpose Customer & Admin Inbox / Delivery Log)
+Domain-agnostic persistent notification store supporting both mobile customers (`USERS`) and internal web portal staff (`ADMIN_USERS`) via an Exclusive Arc. Used by any module (`SUBSCRIPTION`, `TRANSACTION`, `SECURITY`, `OPERATIONS`, `SYSTEM`, `PROMO`).
+
+| Column | Oracle Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `NOTIFICATION_ID` | `NUMBER(10)` | `PK`, `GENERATED ALWAYS AS IDENTITY` | Unique notification ID |
+| `USER_ID` | `NUMBER(10)` | `NULL`, `FK -> USERS(USER_ID)` | Customer recipient (`NULL` for admin alerts) |
+| `ADMIN_ID` | `NUMBER(10)` | `NULL`, `FK -> ADMIN_USERS(ADMIN_ID)` | Admin recipient (`NULL` for customer alerts) |
+| `CATEGORY` | `VARCHAR2(30)` | `NOT NULL`, `CHECK (category IN ('SUBSCRIPTION', 'TRANSACTION', 'SECURITY', 'OPERATIONS', 'SYSTEM', 'PROMO'))` | High-level notification category for inbox filtering |
+| `EVENT_TYPE` | `VARCHAR2(50)` | `NOT NULL` | Extensible uppercase event code (e.g., `MANDATE_REMINDER`, `DEBIT_SUCCESS`, `RETRY_QUEUE_ALERT`, `SYSTEM_ANNOUNCEMENT`) |
+| `TITLE` | `VARCHAR2(150)` | `NOT NULL` | Short display title |
+| `BODY` | `VARCHAR2(500)` | `NOT NULL` | Human-readable notification message |
+| `REFERENCE_TYPE` | `VARCHAR2(30)` | `NULL` | Polymorphic source entity type (e.g., `MANDATE`, `TRANSACTION`, `BILLER`, `ACCOUNT`) |
+| `REFERENCE_ID` | `VARCHAR2(64)` | `NULL` | Polymorphic source entity identifier for deep links |
+| `METADATA_JSON` | `CLOB` | `NULL` | Optional structured JSON payload (action buttons, amounts, anomaly flags, deep link) |
+| `CHANNEL` | `VARCHAR2(20)` | `NOT NULL`, `DEFAULT 'BOTH'`, `CHECK (channel IN ('IN_APP', 'PUSH', 'BOTH'))` | Target delivery channel |
+| `DELIVERY_STATUS` | `VARCHAR2(20)` | `NOT NULL`, `DEFAULT 'SENT'`, `CHECK (delivery_status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED'))` | Outbound delivery state (`SENT` for in-app/push success, `SKIPPED` if push suppressed) |
+| `IS_READ` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'N'`, `CHECK (is_read IN ('Y', 'N'))` | Inbox read indicator (`'Y'` = read, `'N'` = unread) |
+| `READ_AT` | `TIMESTAMP` | `NULL` | Timestamp when recipient marked notification as read |
+| `DEDUP_KEY` | `VARCHAR2(100)` | `UNIQUE`, `NULL` | Optional idempotency key preventing duplicate alerts (e.g., `reminder:m2:2026-12-22`). Multiple `NULL`s allowed in Oracle. |
+| `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Creation timestamp |
+
+- **Exclusive Arc Constraint (`chk_ntf_owner`):** `(user_id IS NOT NULL AND admin_id IS NULL) OR (user_id IS NULL AND admin_id IS NOT NULL)`.
+
+### 3.10 `USER_DEVICE_TOKENS` (Expo Push Tokens for Android & iOS)
+Stores active Expo Push Tokens (`ExponentPushToken[...]` / `ExpoPushToken[...]`) per customer device so `lib/push-notifier.ts` can deliver lock-screen push notifications via Expo Push Service (routing to FCM for Android and APNs for iOS).
+
+| Column | Oracle Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `DEVICE_TOKEN_ID` | `NUMBER(10)` | `PK`, `GENERATED ALWAYS AS IDENTITY` | Unique device token record ID |
+| `USER_ID` | `NUMBER(10)` | `NOT NULL`, `FK -> USERS(USER_ID)` | Owning mobile customer |
+| `DEVICE_ID` | `VARCHAR2(100)` | `NOT NULL` | Client hardware/app installation identifier |
+| `EXPO_PUSH_TOKEN` | `VARCHAR2(255)` | `UNIQUE`, `NOT NULL` | Expo push token (`ExponentPushToken[...]` / `ExpoPushToken[...]`) |
+| `PLATFORM` | `VARCHAR2(10)` | `NOT NULL`, `CHECK (platform IN ('ANDROID', 'IOS'))` | Mobile OS platform |
+| `DEVICE_NAME` | `VARCHAR2(100)` | `NULL` | Optional friendly device label (e.g., `iPhone 15 Pro`, `Pixel 8`) |
+| `IS_ACTIVE` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (is_active IN ('Y', 'N'))` | `'N'` when logged out or auto-deactivated on Expo `DeviceNotRegistered` |
+| `LAST_USED_AT` | `TIMESTAMP` | `NULL` | Last registration refresh or successful push delivery |
+| `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | First registration timestamp |
+| `UPDATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Last modification timestamp |
+
+### 3.11 `TRANSACTION_LOGS` (Audit Trail & Retry Queue)
 Immutable execution log for auto-debit settlements, failures, and retry queues.
 
 | Column | Oracle Type | Constraints | Description |
@@ -306,6 +382,7 @@ Immutable execution log for auto-debit settlements, failures, and retry queues.
 | `NUMBER(8, 2)` (fee) | `@Column({ name: 'BNI_FEE', type: 'number', precision: 8, scale: 2, transformer: decimalTransformer })` | `Decimal` | `decimalTransformer` |
 | `CHAR(1)` (`'Y'` / `'N'`) | `@Column({ name: 'IS_ACTIVE', type: 'char', length: 1, transformer: oracleBooleanTransformer })` | `boolean` | `oracleBooleanTransformer` |
 | `VARCHAR2(n)` | `@Column({ name: 'EMAIL', type: 'varchar2', length: 100 })` | `string` | None |
+| `CLOB` | `@Column({ name: 'METADATA_JSON', type: 'clob', nullable: true })` | `string \| null` | None (JSON stringify/parse in service) |
 | `TIMESTAMP` | `@Column({ name: 'CREATED_AT', type: 'timestamp' })` | `Date` | None |
 | `DATE` | `@Column({ name: 'LAST_ACTIVITY_DATE', type: 'date', nullable: true })` | `Date \| null` | None |
 
@@ -319,12 +396,14 @@ Run this script via Oracle SQL Developer, DBeaver, SQLcl, or a migration runner 
 -- =================================================================
 -- WONDR SUBSYNC — ORACLE DATABASE 23ai DDL SPECIFICATION
 -- Target: Oracle DB 23ai / 23c (Compatible with 19c / 21c)
--- Schema: Clean 9-Table Normalized Architecture
+-- Schema: Clean 11-Table Normalized Architecture
 -- =================================================================
 
 -- 1. DROP EXISTING TABLES (Reverse Dependency Order)
 BEGIN
     EXECUTE IMMEDIATE 'DROP TABLE TRANSACTION_LOGS CASCADE CONSTRAINTS';
+    EXECUTE IMMEDIATE 'DROP TABLE USER_DEVICE_TOKENS CASCADE CONSTRAINTS';
+    EXECUTE IMMEDIATE 'DROP TABLE NOTIFICATIONS CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE NOTIFICATION_PREFERENCES CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE SUBSCRIPTION_MANDATES CASCADE CONSTRAINTS';
     EXECUTE IMMEDIATE 'DROP TABLE REFRESH_TOKENS CASCADE CONSTRAINTS';
@@ -459,7 +538,7 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     CONSTRAINT uq_user_biller_ref UNIQUE (user_id, biller_id, customer_ref_number)
 );
 
--- 9. CREATE TABLE NOTIFICATION_PREFERENCES (1:1 Customer Reminder Settings)
+-- 9. CREATE TABLE NOTIFICATION_PREFERENCES (1:1 Customer Subscription Reminder Settings)
 CREATE TABLE NOTIFICATION_PREFERENCES (
     pref_id             NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id             NUMBER(10) NOT NULL UNIQUE,
@@ -475,7 +554,54 @@ CREATE TABLE NOTIFICATION_PREFERENCES (
     CONSTRAINT chk_notif_inactivity CHECK (alert_on_inactivity IN ('Y', 'N'))
 );
 
--- 10. CREATE TABLE TRANSACTION_LOGS (Audit Trail & Retry Queue)
+-- 10. CREATE TABLE NOTIFICATIONS (General-Purpose Customer & Admin Inbox - Exclusive Arc)
+CREATE TABLE NOTIFICATIONS (
+    notification_id     NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             NUMBER(10),
+    admin_id            NUMBER(10),
+    category            VARCHAR2(30) NOT NULL,
+    event_type          VARCHAR2(50) NOT NULL,
+    title               VARCHAR2(150) NOT NULL,
+    body                VARCHAR2(500) NOT NULL,
+    reference_type      VARCHAR2(30),
+    reference_id        VARCHAR2(64),
+    metadata_json       CLOB,
+    channel             VARCHAR2(20) DEFAULT 'BOTH' NOT NULL,
+    delivery_status     VARCHAR2(20) DEFAULT 'SENT' NOT NULL,
+    is_read             CHAR(1) DEFAULT 'N' NOT NULL,
+    read_at             TIMESTAMP,
+    dedup_key           VARCHAR2(100) UNIQUE,
+    created_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT fk_ntf_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
+    CONSTRAINT fk_ntf_admin FOREIGN KEY (admin_id) REFERENCES ADMIN_USERS(admin_id),
+    CONSTRAINT chk_ntf_owner CHECK (
+        (user_id IS NOT NULL AND admin_id IS NULL) OR
+        (user_id IS NULL AND admin_id IS NOT NULL)
+    ),
+    CONSTRAINT chk_ntf_category CHECK (category IN ('SUBSCRIPTION', 'TRANSACTION', 'SECURITY', 'OPERATIONS', 'SYSTEM', 'PROMO')),
+    CONSTRAINT chk_ntf_channel CHECK (channel IN ('IN_APP', 'PUSH', 'BOTH')),
+    CONSTRAINT chk_ntf_delivery CHECK (delivery_status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED')),
+    CONSTRAINT chk_ntf_read CHECK (is_read IN ('Y', 'N'))
+);
+
+-- 11. CREATE TABLE USER_DEVICE_TOKENS (Expo Push Tokens for Android & iOS)
+CREATE TABLE USER_DEVICE_TOKENS (
+    device_token_id     NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id             NUMBER(10) NOT NULL,
+    device_id           VARCHAR2(100) NOT NULL,
+    expo_push_token     VARCHAR2(255) NOT NULL UNIQUE,
+    platform            VARCHAR2(10) NOT NULL,
+    device_name         VARCHAR2(100),
+    is_active           CHAR(1) DEFAULT 'Y' NOT NULL,
+    last_used_at        TIMESTAMP,
+    created_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    updated_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT fk_dev_tokens_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
+    CONSTRAINT chk_dev_tokens_platform CHECK (platform IN ('ANDROID', 'IOS')),
+    CONSTRAINT chk_dev_tokens_active CHECK (is_active IN ('Y', 'N'))
+);
+
+-- 12. CREATE TABLE TRANSACTION_LOGS (Audit Trail & Retry Queue)
 CREATE TABLE TRANSACTION_LOGS (
     transaction_id      NUMBER(10) GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     mandate_id          NUMBER(10) NOT NULL,
@@ -492,11 +618,14 @@ CREATE TABLE TRANSACTION_LOGS (
     CONSTRAINT chk_tx_status CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED', 'RETRY_QUEUE'))
 );
 
--- 11. PERFORMANCE INDEXES
+-- 13. PERFORMANCE INDEXES
 CREATE INDEX idx_bio_user_device ON USER_BIOMETRICS(user_id, device_id, is_active);
 CREATE INDEX idx_rt_user_id ON REFRESH_TOKENS(user_id);
 CREATE INDEX idx_rt_admin_id ON REFRESH_TOKENS(admin_id);
 CREATE INDEX idx_mandates_cycle ON SUBSCRIPTION_MANDATES(billing_cycle_day, status);
+CREATE INDEX idx_ntf_user_read_created ON NOTIFICATIONS(user_id, is_read, created_at);
+CREATE INDEX idx_ntf_admin_read_created ON NOTIFICATIONS(admin_id, is_read, created_at);
+CREATE INDEX idx_dev_tokens_user_active ON USER_DEVICE_TOKENS(user_id, is_active);
 CREATE INDEX idx_tx_mandate_status ON TRANSACTION_LOGS(mandate_id, status);
 CREATE INDEX idx_tx_executed_at ON TRANSACTION_LOGS(executed_at);
 ```
@@ -563,6 +692,20 @@ VALUES (1, 3, 'Y', 'Y', 'Y');
 
 INSERT INTO NOTIFICATION_PREFERENCES (user_id, days_before, is_enabled, alert_on_price_hike, alert_on_inactivity)
 VALUES (2, 2, 'Y', 'Y', 'N');
+
+-- SEED DATA: NOTIFICATIONS (Sample Customer & Admin Inbox Entries)
+INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
+VALUES (1, NULL, 'SUBSCRIPTION', 'MANDATE_REMINDER', 'Upcoming Auto-Debit: Netflix Standard', 'Rp 186.000 will be debited in 3 days. Warning: unused for 50 days.', 'MANDATE', '2', '{"estimatedAmount":"186000.00","bniFee":"2000.00","totalEstimated":"188000.00","actions":["PAUSE_MANDATE","CANCEL_MANDATE"]}', 'BOTH', 'SENT', 'N', 'seed-ntf-cust-m2-2026-11');
+
+INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
+VALUES (NULL, 1, 'OPERATIONS', 'RETRY_QUEUE_ALERT', 'Direct API Timeout Queued for Retry', 'Transaction #2 for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.', 'TRANSACTION', '2', '{"responseCode":"504","billerCode":"PLN_POST","retryCount":1}', 'IN_APP', 'SENT', 'N', 'seed-ntf-admin-tx2-2026-11');
+
+-- SEED DATA: USER_DEVICE_TOKENS (Sample Expo Push Tokens for iOS & Android)
+INSERT INTO USER_DEVICE_TOKENS (user_id, device_id, expo_push_token, platform, device_name, is_active, last_used_at)
+VALUES (1, 'device-ios-dimas-001', 'ExponentPushToken[mockDimasIosToken0001]', 'IOS', 'iPhone 15', 'Y', SYSTIMESTAMP);
+
+INSERT INTO USER_DEVICE_TOKENS (user_id, device_id, expo_push_token, platform, device_name, is_active, last_used_at)
+VALUES (2, 'device-android-ratna-001', 'ExponentPushToken[mockRatnaAndroidToken0002]', 'ANDROID', 'Samsung Galaxy S24', 'Y', SYSTIMESTAMP);
 
 -- SEED DATA: SUBSCRIPTION_MANDATES
 INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount, last_activity_date, is_inactivity_flagged)

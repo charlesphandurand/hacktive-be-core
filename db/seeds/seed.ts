@@ -6,11 +6,13 @@ import {
   AccountEntity,
   AdminUserEntity,
   BillerEntity,
+  NotificationEntity,
   NotificationPreferenceEntity,
   RefreshTokenEntity,
   SubscriptionMandateEntity,
   TransactionLogEntity,
   UserBiometricEntity,
+  UserDeviceTokenEntity,
   UserEntity,
 } from '../entities';
 
@@ -33,7 +35,9 @@ export async function runSeed(): Promise<void> {
     const rtRepo = manager.getRepository(RefreshTokenEntity);
     const accountRepo = manager.getRepository(AccountEntity);
     const billerRepo = manager.getRepository(BillerEntity);
-    const notifRepo = manager.getRepository(NotificationPreferenceEntity);
+    const notifPrefRepo = manager.getRepository(NotificationPreferenceEntity);
+    const notificationRepo = manager.getRepository(NotificationEntity);
+    const deviceTokenRepo = manager.getRepository(UserDeviceTokenEntity);
     const mandateRepo = manager.getRepository(SubscriptionMandateEntity);
     const txRepo = manager.getRepository(TransactionLogEntity);
 
@@ -246,9 +250,9 @@ export async function runSeed(): Promise<void> {
     const pln = billerMap.get('PLN_POST')!;
 
     // 7. Seed Notification Preferences (1:1 per customer)
-    if (!(await notifRepo.findOne({ where: { userId: dimas.userId } }))) {
-      await notifRepo.save(
-        notifRepo.create({
+    if (!(await notifPrefRepo.findOne({ where: { userId: dimas.userId } }))) {
+      await notifPrefRepo.save(
+        notifPrefRepo.create({
           userId: dimas.userId,
           daysBefore: 3,
           isEnabled: true,
@@ -258,14 +262,49 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    if (!(await notifRepo.findOne({ where: { userId: ratna.userId } }))) {
-      await notifRepo.save(
-        notifRepo.create({
+    if (!(await notifPrefRepo.findOne({ where: { userId: ratna.userId } }))) {
+      await notifPrefRepo.save(
+        notifPrefRepo.create({
           userId: ratna.userId,
           daysBefore: 2,
           isEnabled: true,
           alertOnPriceHike: true,
           alertOnInactivity: false,
+        })
+      );
+    }
+
+    // 7b. Seed Customer Expo Device Push Tokens (iOS & Android)
+    const dimasToken = await deviceTokenRepo.findOne({
+      where: { expoPushToken: 'ExponentPushToken[mockDimasIosToken0001]' },
+    });
+    if (!dimasToken) {
+      await deviceTokenRepo.save(
+        deviceTokenRepo.create({
+          userId: dimas.userId,
+          deviceId: 'device-ios-dimas-001',
+          expoPushToken: 'ExponentPushToken[mockDimasIosToken0001]',
+          platform: 'IOS',
+          deviceName: 'iPhone 15',
+          isActive: true,
+          lastUsedAt: new Date(),
+        })
+      );
+    }
+
+    const ratnaToken = await deviceTokenRepo.findOne({
+      where: { expoPushToken: 'ExponentPushToken[mockRatnaAndroidToken0002]' },
+    });
+    if (!ratnaToken) {
+      await deviceTokenRepo.save(
+        deviceTokenRepo.create({
+          userId: ratna.userId,
+          deviceId: 'device-android-ratna-001',
+          expoPushToken: 'ExponentPushToken[mockRatnaAndroidToken0002]',
+          platform: 'ANDROID',
+          deviceName: 'Samsung Galaxy S24',
+          isActive: true,
+          lastUsedAt: new Date(),
         })
       );
     }
@@ -296,7 +335,7 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    const mNetflix = await mandateRepo.findOne({
+    let mNetflix = await mandateRepo.findOne({
       where: {
         userId: dimas.userId,
         billerId: netflix.billerId,
@@ -304,7 +343,7 @@ export async function runSeed(): Promise<void> {
       },
     });
     if (!mNetflix) {
-      await mandateRepo.save(
+      mNetflix = await mandateRepo.save(
         mandateRepo.create({
           userId: dimas.userId,
           accountId: dimasAcc.accountId,
@@ -364,8 +403,9 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    if (!(await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m3-2026-11' } }))) {
-      await txRepo.save(
+    let plnRetryTx = await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m3-2026-11' } });
+    if (!plnRetryTx) {
+      plnRetryTx = await txRepo.save(
         txRepo.create({
           mandateId: mPln.mandateId,
           amount: Money.from('1850000.00'),
@@ -377,6 +417,58 @@ export async function runSeed(): Promise<void> {
           retryCount: 1,
           idempotencyKey: 'seed-subsync-m3-2026-11',
           executedAt: daysAgo(1),
+        })
+      );
+    }
+
+    // 10. Seed General Notifications (Customer & Admin Inbox - Exclusive Arc)
+    if (!(await notificationRepo.findOne({ where: { dedupKey: 'seed-ntf-cust-m2-2026-11' } }))) {
+      await notificationRepo.save(
+        notificationRepo.create({
+          userId: dimas.userId,
+          adminId: null,
+          category: 'SUBSCRIPTION',
+          eventType: 'MANDATE_REMINDER',
+          title: 'Upcoming Auto-Debit: Netflix Standard',
+          body: 'Rp 186.000 will be debited in 3 days. Warning: unused for 50 days.',
+          referenceType: 'MANDATE',
+          referenceId: String(mNetflix.mandateId),
+          metadataJson: JSON.stringify({
+            estimatedAmount: '186000.00',
+            bniFee: '2000.00',
+            totalEstimated: '188000.00',
+            actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+          }),
+          channel: 'BOTH',
+          deliveryStatus: 'SENT',
+          isRead: false,
+          readAt: null,
+          dedupKey: 'seed-ntf-cust-m2-2026-11',
+        })
+      );
+    }
+
+    if (!(await notificationRepo.findOne({ where: { dedupKey: 'seed-ntf-admin-tx2-2026-11' } }))) {
+      await notificationRepo.save(
+        notificationRepo.create({
+          userId: null,
+          adminId: budi.adminId,
+          category: 'OPERATIONS',
+          eventType: 'RETRY_QUEUE_ALERT',
+          title: 'Direct API Timeout Queued for Retry',
+          body: `Transaction #${plnRetryTx.transactionId} for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.`,
+          referenceType: 'TRANSACTION',
+          referenceId: String(plnRetryTx.transactionId),
+          metadataJson: JSON.stringify({
+            responseCode: '504',
+            billerCode: 'PLN_POST',
+            retryCount: 1,
+          }),
+          channel: 'IN_APP',
+          deliveryStatus: 'SENT',
+          isRead: false,
+          readAt: null,
+          dedupKey: 'seed-ntf-admin-tx2-2026-11',
         })
       );
     }

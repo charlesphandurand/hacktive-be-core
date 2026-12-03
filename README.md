@@ -36,7 +36,7 @@
 
 ### Core Safety Guarantees
 - **Zero Float Rounding Bugs:** All monetary columns (`NUMBER(15,2)` / `NUMBER(8,2)`) are mapped via TypeORM transformers to `decimal.js` `Decimal` instances and serialized in JSON as fixed 2-decimal strings (e.g., `"54990.00"`).
-- **Domain Isolation:** Mobile customers (`USERS`) and internal BNI staff (`ADMIN_USERS`) are separated across DB tables, JWT `actorType` claims, and `REFRESH_TOKENS` (`chk_rt_owner` Exclusive Arc).
+- **Domain Isolation:** Mobile customers (`USERS`) and internal BNI staff (`ADMIN_USERS`) are separated across DB tables, JWT `actorType` claims, and Exclusive Arc constraints on `REFRESH_TOKENS` (`chk_rt_owner`) and `NOTIFICATIONS` (`chk_ntf_owner`).
 - **Atomic & Idempotent Debits:** Account balances are locked via `SELECT ... FOR UPDATE`, guarded by `balance >= total_debited`, and paired with unique `idempotency_key` tracking and `504` timeout compensation into `RETRY_QUEUE`.
 
 ---
@@ -47,7 +47,7 @@
 core-be/
 ├── .requirements/                # Authoritative Agent AI & feature specifications
 ├── docker/
-│   └── oracle/init/01_schema.sql # Automatic Oracle 23ai 9-table DDL bootstrap
+│   └── oracle/init/01_schema.sql # Automatic Oracle 23ai 11-table DDL bootstrap
 ├── postman/                      # Exported Postman Collection v2.1 & environment (created/updated with tests)
 │   ├── wondr-subsync.postman_collection.json
 │   └── wondr-subsync.postman_environment.json
@@ -61,7 +61,7 @@ core-be/
 │   ├── jwt.ts                    # Access & Refresh JWT helpers
 │   ├── oracle-transformers.ts    # NUMBER <-> Decimal & CHAR(1) 'Y'/'N' <-> boolean
 │   ├── direct-api-client.ts      # Outbound Direct API inquiry/charge + mock mode
-│   ├── push-notifier.ts          # FCM/APNS push adapter
+│   ├── push-notifier.ts          # Expo Push Service adapter (Android FCM / iOS APNs)
 │   ├── errors.ts                 # Typed AppError classes
 │   ├── response.ts               # Standard JSON envelope builders
 │   ├── logger.ts                 # Redacted structured logger
@@ -153,7 +153,7 @@ Runs Oracle Database Free `23.26.4.0-lite` in Docker on `localhost:1521/FREEPDB1
 ```bash
 docker compose up -d oracle-db
 ```
-On first startup, `docker/oracle/init/01_schema.sql` (mounted at `/opt/oracle/scripts/setup`) creates the `SUBSYNC_APP` user in `FREEPDB1` and initializes all **9 tables** and **6 performance indexes** automatically.
+On first startup, `docker/oracle/init/01_schema.sql` (mounted at `/opt/oracle/scripts/setup`) creates the `SUBSYNC` user in `FREEPDB1` and initializes all **11 tables** and **9 performance indexes** automatically.
 
 > **Already running your own `23.26.4.0-lite` container locally?**  
 > Keep your existing container running on port `1521` and execute `docker/oracle/init/01_schema.sql` once against `FREEPDB1` as `SYS AS SYSDBA` (using SQLcl, SQL Developer, or `docker exec -i <container> sqlplus sys/<ORACLE_PWD>@localhost:1521/FREEPDB1 as sysdba < docker/oracle/init/01_schema.sql`), then set `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_CONNECT_STRING=localhost:1521/FREEPDB1` in `.env`.
@@ -194,6 +194,9 @@ docker compose up -d oracle-db
 | `SCHEDULER_ENABLED` | `true` (`false` in `test`) | Enables `node-cron` background workers |
 | `DIRECT_API_MOCK_MODE` | `true` | Uses deterministic mock partner responses when `true` |
 | `DIRECT_API_TIMEOUT_MS` | `5000` | Outbound Direct REST API request timeout (ms) |
+| `EXPO_PUSH_ENABLED` | `false` | Enables live HTTP calls to Expo Push API (`false` captures in mock mode) |
+| `EXPO_PUSH_API_URL` | `https://exp.host/--/api/v2/push/send` | Expo Push Service endpoint (Android FCM & iOS APNs) |
+| `EXPO_ACCESS_TOKEN` | *(empty)* | Optional Expo EAS push security token |
 
 ---
 
@@ -215,7 +218,7 @@ docker compose up -d oracle-db
 
 ## 8. Database Architecture Summary
 
-The Oracle 23ai schema consists of **9 normalized tables** (`synchronize: false` at all times):
+The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false` at all times):
 1. `USERS` — Mobile banking customers (`wondr by BNI`)
 2. `ADMIN_USERS` — Internal BNI web portal staff (`ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN`)
 3. `USER_BIOMETRICS` — Device asymmetric public keys (RSA-2048 / ECDSA-P256)
@@ -223,8 +226,10 @@ The Oracle 23ai schema consists of **9 normalized tables** (`synchronize: false`
 5. `ACCOUNTS` — Operational BNI savings accounts (`CHECK (balance >= 0)`)
 6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, circuit breaker `status`)
 7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates & inactivity tracking
-8. `NOTIFICATION_PREFERENCES` — 1:1 customer early-warning (`days_before` 0–14) & alert toggles
-9. `TRANSACTION_LOGS` — Immutable debit audit trail, `idempotency_key`, and `RETRY_QUEUE` state
+8. `NOTIFICATION_PREFERENCES` — 1:1 customer subscription early-warning (`days_before` 0–14) & anomaly alert toggles
+9. `NOTIFICATIONS` — General-purpose customer & admin notification inbox/delivery log with `chk_ntf_owner` Exclusive Arc & optional `dedup_key`
+10. `USER_DEVICE_TOKENS` — Customer Expo Push Tokens (`ANDROID` / `IOS`) for lock-screen push notifications via Expo Push Service
+11. `TRANSACTION_LOGS` — Immutable debit audit trail, `idempotency_key`, and `RETRY_QUEUE` state
 
 ---
 
@@ -271,12 +276,12 @@ The Oracle 23ai schema consists of **9 normalized tables** (`synchronize: false`
 All detailed implementation rules, SQL schemas, endpoint contracts, and Jest + Supertest test matrices live in [`.requirements/`](.requirements):
 
 - [CODING_RULES.md](.requirements/CODING_RULES.md) — Architecture, strict `decimal.js` rules, Oracle/TypeORM conventions, Postman sync policy
-- [DATABASE_SCHEMA.md](.requirements/DATABASE_SCHEMA.md) — Complete 9-table Oracle 23ai DDL, ERD, seed data, and core queries
+- [DATABASE_SCHEMA.md](.requirements/DATABASE_SCHEMA.md) — Complete 11-table Oracle 23ai DDL, ERD, seed data, and core queries
 - [AUTH.md](.requirements/AUTH.md) — `MOD-01`: Customer/Admin Auth, Refresh Rotation, RBAC & Biometric Challenge-Response
 - [ACCOUNTS.md](.requirements/ACCOUNTS.md) — `MOD-02`: Account Inquiry, Balance Adequacy & Pessimistic-Locked Atomic Debit
 - [BILLERS.md](.requirements/BILLERS.md) — `MOD-03`: Biller Catalog, Direct API Inquiry, Admin CRUD & Maintenance Circuit Breaker
 - [SUBSCRIPTIONS.md](.requirements/SUBSCRIPTIONS.md) — `MOD-04`: One-Time Biometric Mandate Hub, Calendar View, Pause/Resume/Cancel & Inactivity
-- [NOTIFICATIONS.md](.requirements/NOTIFICATIONS.md) — `MOD-05`: Flexible H-X / Silent Preferences, >20% Price Hike & Zombie Sub Alerts
+- [NOTIFICATIONS.md](.requirements/NOTIFICATIONS.md) — `MOD-05`: General Customer & Admin Notification Inbox, Expo Push Tokens (Android & iOS), Flexible H-X / Silent Subscription Preferences, >20% Price Hike & Zombie Sub Alerts
 - [TRANSACTIONS.md](.requirements/TRANSACTIONS.md) — `MOD-07`: Direct Debit Engine, Idempotency, E-Receipts, Batch Monitor, Retry Queue & Audit
 - [SCHEDULER.md](.requirements/SCHEDULER.md) — `MOD-06`: Daily WIB Cron Jobs (04:30 / 05:00 / 05:15) & Admin Manual Triggers
 - [ANALYTICS.md](.requirements/ANALYTICS.md) — `MOD-08`: Executive Fee-Based Income (FBI), Biller Rankings, KPIs & CSV Export
