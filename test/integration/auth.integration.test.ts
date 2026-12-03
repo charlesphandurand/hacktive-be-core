@@ -110,7 +110,6 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
       expect(pref!.daysBefore).toBe(3);
       expect(pref!.isEnabled).toBe(true);
       expect(pref!.alertOnPriceHike).toBe(true);
-      expect(pref!.alertOnInactivity).toBe(true);
     });
 
     it('TC-AUTH-11: rejects duplicate email with 409 Conflict without creating orphaned preferences', async () => {
@@ -1232,9 +1231,6 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
           .set('Authorization', `Bearer ${bizToken}`),
         request(app)
           .get('/api/v1/admin/transactions/audit')
-          .set('Authorization', `Bearer ${bizToken}`),
-        request(app)
-          .post('/api/v1/admin/scheduler/run-inactivity-scan')
           .set('Authorization', `Bearer ${bizToken}`),
         request(app)
           .post('/api/v1/admin/scheduler/run-reminders')

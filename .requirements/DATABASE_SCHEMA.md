@@ -120,8 +120,6 @@ erDiagram
         CHAR is_biometric_verified
         VARCHAR2 status
         NUMBER last_detected_amount
-        DATE last_activity_date
-        CHAR is_inactivity_flagged
         TIMESTAMP created_at
     }
 
@@ -131,7 +129,6 @@ erDiagram
         NUMBER days_before
         CHAR is_enabled
         CHAR alert_on_price_hike
-        CHAR alert_on_inactivity
         TIMESTAMP updated_at
     }
 
@@ -293,8 +290,6 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 | `IS_BIOMETRIC_VERIFIED` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (is_biometric_verified IN ('Y', 'N'))` | Verified initial consent flag |
 | `STATUS` | `VARCHAR2(15)` | `NOT NULL`, `DEFAULT 'ACTIVE'`, `CHECK (status IN ('ACTIVE', 'PAUSED', 'TERMINATED'))` | Lifecycle control state |
 | `LAST_DETECTED_AMOUNT` | `NUMBER(15, 2)` | `NOT NULL`, `DEFAULT 0.00` | Last known/debited principal amount (price hike baseline) |
-| `LAST_ACTIVITY_DATE` | `DATE` | `NULL` | Last recorded service usage date |
-| `IS_INACTIVITY_FLAGGED` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'N'`, `CHECK (is_inactivity_flagged IN ('Y', 'N'))` | Zombie Subscription flag (>45 days idle) |
 | `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Mandate registration timestamp |
 
 - **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (user_id, biller_id, customer_ref_number)`.
@@ -309,7 +304,6 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 | `DAYS_BEFORE` | `NUMBER(2)` | `NOT NULL`, `DEFAULT 3`, `CHECK (days_before BETWEEN 0 AND 14)` | Reminder lead days `H-X` (`0` = Day-H) |
 | `IS_ENABLED` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (is_enabled IN ('Y', 'N'))` | `'N'` = Silent Auto-Debit / Mute |
 | `ALERT_ON_PRICE_HIKE` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (alert_on_price_hike IN ('Y', 'N'))` | Enable >20% tariff increase warnings |
-| `ALERT_ON_INACTIVITY` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (alert_on_inactivity IN ('Y', 'N'))` | Enable Zombie Subscription warnings |
 | `UPDATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Last modification timestamp |
 
 ### 3.9 `NOTIFICATIONS` (General-Purpose Customer & Admin Inbox / Delivery Log)
@@ -384,7 +378,6 @@ Immutable execution log for auto-debit settlements, failures, and retry queues.
 | `VARCHAR2(n)` | `@Column({ name: 'EMAIL', type: 'varchar2', length: 100 })` | `string` | None |
 | `CLOB` | `@Column({ name: 'METADATA_JSON', type: 'clob', nullable: true })` | `string \| null` | None (JSON stringify/parse in service) |
 | `TIMESTAMP` | `@Column({ name: 'CREATED_AT', type: 'timestamp' })` | `Date` | None |
-| `DATE` | `@Column({ name: 'LAST_ACTIVITY_DATE', type: 'date', nullable: true })` | `Date \| null` | None |
 
 ---
 
@@ -525,8 +518,6 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     is_biometric_verified   CHAR(1) DEFAULT 'Y' NOT NULL,
     status                  VARCHAR2(15) DEFAULT 'ACTIVE' NOT NULL,
     last_detected_amount    NUMBER(15, 2) DEFAULT 0.00 NOT NULL,
-    last_activity_date      DATE,
-    is_inactivity_flagged   CHAR(1) DEFAULT 'N' NOT NULL,
     created_at              TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT fk_mandates_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
     CONSTRAINT fk_mandates_account FOREIGN KEY (account_id) REFERENCES ACCOUNTS(account_id),
@@ -534,7 +525,6 @@ CREATE TABLE SUBSCRIPTION_MANDATES (
     CONSTRAINT chk_mandates_cycle CHECK (billing_cycle_day BETWEEN 1 AND 31),
     CONSTRAINT chk_mandates_biometric CHECK (is_biometric_verified IN ('Y', 'N')),
     CONSTRAINT chk_mandates_status CHECK (status IN ('ACTIVE', 'PAUSED', 'TERMINATED')),
-    CONSTRAINT chk_mandates_inactivity CHECK (is_inactivity_flagged IN ('Y', 'N')),
     CONSTRAINT uq_user_biller_ref UNIQUE (user_id, biller_id, customer_ref_number)
 );
 
@@ -545,13 +535,11 @@ CREATE TABLE NOTIFICATION_PREFERENCES (
     days_before         NUMBER(2) DEFAULT 3 NOT NULL,
     is_enabled          CHAR(1) DEFAULT 'Y' NOT NULL,
     alert_on_price_hike CHAR(1) DEFAULT 'Y' NOT NULL,
-    alert_on_inactivity CHAR(1) DEFAULT 'Y' NOT NULL,
     updated_at          TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT fk_notif_user FOREIGN KEY (user_id) REFERENCES USERS(user_id),
     CONSTRAINT chk_notif_days CHECK (days_before BETWEEN 0 AND 14),
     CONSTRAINT chk_notif_enabled CHECK (is_enabled IN ('Y', 'N')),
-    CONSTRAINT chk_notif_hike CHECK (alert_on_price_hike IN ('Y', 'N')),
-    CONSTRAINT chk_notif_inactivity CHECK (alert_on_inactivity IN ('Y', 'N'))
+    CONSTRAINT chk_notif_hike CHECK (alert_on_price_hike IN ('Y', 'N'))
 );
 
 -- 10. CREATE TABLE NOTIFICATIONS (General-Purpose Customer & Admin Inbox - Exclusive Arc)
@@ -687,15 +675,15 @@ INSERT INTO BILLERS (biller_code, display_name, category, billing_nature, fixed_
 VALUES ('TELKOM_INDI', 'Indihome Fiber', 'TELCO', 'DYNAMIC', 0.00, 2500.00, 1500.00, '^[0-9]{12}$', 'https://api.partner.mock/v1/indihome/inquiry');
 
 -- SEED DATA: NOTIFICATION_PREFERENCES
-INSERT INTO NOTIFICATION_PREFERENCES (user_id, days_before, is_enabled, alert_on_price_hike, alert_on_inactivity)
-VALUES (1, 3, 'Y', 'Y', 'Y');
+INSERT INTO NOTIFICATION_PREFERENCES (user_id, days_before, is_enabled, alert_on_price_hike)
+VALUES (1, 3, 'Y', 'Y');
 
-INSERT INTO NOTIFICATION_PREFERENCES (user_id, days_before, is_enabled, alert_on_price_hike, alert_on_inactivity)
-VALUES (2, 2, 'Y', 'Y', 'N');
+INSERT INTO NOTIFICATION_PREFERENCES (user_id, days_before, is_enabled, alert_on_price_hike)
+VALUES (2, 2, 'Y', 'Y');
 
 -- SEED DATA: NOTIFICATIONS (Sample Customer & Admin Inbox Entries)
 INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
-VALUES (1, NULL, 'SUBSCRIPTION', 'MANDATE_REMINDER', 'Upcoming Auto-Debit: Netflix Standard', 'Rp 186.000 will be debited in 3 days. Warning: unused for 50 days.', 'MANDATE', '2', '{"estimatedAmount":"186000.00","bniFee":"2000.00","totalEstimated":"188000.00","actions":["PAUSE_MANDATE","CANCEL_MANDATE"]}', 'BOTH', 'SENT', 'N', 'seed-ntf-cust-m2-2026-11');
+VALUES (1, NULL, 'SUBSCRIPTION', 'MANDATE_REMINDER', 'Upcoming Auto-Debit: Netflix Standard', 'Rp 186.000 will be debited in 3 days for Netflix Standard.', 'MANDATE', '2', '{"estimatedAmount":"186000.00","bniFee":"2000.00","totalEstimated":"188000.00","actions":["PAUSE_MANDATE","CANCEL_MANDATE"]}', 'BOTH', 'SENT', 'N', 'seed-ntf-cust-m2-2026-11');
 
 INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
 VALUES (NULL, 1, 'OPERATIONS', 'RETRY_QUEUE_ALERT', 'Direct API Timeout Queued for Retry', 'Transaction #2 for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.', 'TRANSACTION', '2', '{"responseCode":"504","billerCode":"PLN_POST","retryCount":1}', 'IN_APP', 'SENT', 'N', 'seed-ntf-admin-tx2-2026-11');
@@ -708,14 +696,14 @@ INSERT INTO USER_DEVICE_TOKENS (user_id, device_id, expo_push_token, platform, d
 VALUES (2, 'device-android-ratna-001', 'ExponentPushToken[mockRatnaAndroidToken0002]', 'ANDROID', 'Samsung Galaxy S24', 'Y', SYSTIMESTAMP);
 
 -- SEED DATA: SUBSCRIPTION_MANDATES
-INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount, last_activity_date, is_inactivity_flagged)
-VALUES (1, 1, 1, 'dimas.aditya@gmail.com', 25, 'BIO-TOK-987123-XF9', 'Y', 'ACTIVE', 54990.00, SYSDATE - 10, 'N');
+INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount)
+VALUES (1, 1, 1, 'dimas.aditya@gmail.com', 25, 'BIO-TOK-987123-XF9', 'Y', 'ACTIVE', 54990.00);
 
-INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount, last_activity_date, is_inactivity_flagged)
-VALUES (1, 1, 2, 'dimas.aditya@gmail.com', 28, 'BIO-TOK-456789-QA2', 'Y', 'ACTIVE', 186000.00, SYSDATE - 50, 'Y');
+INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount)
+VALUES (1, 1, 2, 'dimas.aditya@gmail.com', 28, 'BIO-TOK-456789-QA2', 'Y', 'ACTIVE', 186000.00);
 
-INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount, last_activity_date, is_inactivity_flagged)
-VALUES (2, 2, 3, '512345678901', 20, 'BIO-TOK-112233-MM1', 'Y', 'ACTIVE', 1850000.00, SYSDATE - 2, 'N');
+INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount)
+VALUES (2, 2, 3, '512345678901', 20, 'BIO-TOK-112233-MM1', 'Y', 'ACTIVE', 1850000.00);
 
 -- SEED DATA: TRANSACTION_LOGS (Sample history + retry queue for Ops/Biz testing)
 INSERT INTO TRANSACTION_LOGS (mandate_id, amount, fee_amount, total_debited, status, response_code, failure_reason, retry_count, idempotency_key, executed_at)
@@ -751,10 +739,8 @@ SELECT
     m.customer_ref_number,
     m.billing_cycle_day,
     m.last_detected_amount,
-    m.is_inactivity_flagged,
     np.days_before,
     np.alert_on_price_hike,
-    np.alert_on_inactivity,
     a.balance AS current_balance
 FROM SUBSCRIPTION_MANDATES m
 JOIN USERS u ON m.user_id = u.user_id

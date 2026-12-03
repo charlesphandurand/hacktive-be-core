@@ -2,7 +2,7 @@
 
 > **Smart Recurring & Subscription Hub** for **wondr by BNI** (Mobile App) and **wondr SubSync Operations Portal** (Web Admin)
 
-`core-be` is the TypeScript + Express + TypeORM + Oracle Database 23ai backend powering recurring utility bills and digital subscription mandates, one-time initial biometric authorization, flexible early-warning notifications (`H-X` or Silent Auto-Debit), price-hike & "Zombie Subscription" anomaly detection, automated daily WIB batch debits, Direct API retry queues, and Fee-Based Income (FBI) analytics.
+`core-be` is the TypeScript + Express + TypeORM + Oracle Database 23ai backend powering recurring utility bills and digital subscription mandates, one-time initial biometric authorization, flexible early-warning notifications (`H-X` or Silent Auto-Debit), price-hike anomaly detection, automated daily WIB batch debits, Direct API retry queues, and Fee-Based Income (FBI) analytics.
 
 ---
 
@@ -31,7 +31,7 @@
 | **ORM & Database** | TypeORM 0.3 + `oracledb` 6.x (**Thin Mode**) | Targets **Oracle Database Free `23.26.4.0-lite`** (`synchronize: false`; no Instant Client needed) |
 | **Strict Money Safety** | `decimal.js` (wrapped in `lib/money.ts`) | Native JS `number` math is forbidden for balances, fees, bills, thresholds, or FBI totals |
 | **Auth & Cryptography** | `jsonwebtoken`, `bcryptjs`, Node `crypto` | 15m Access JWT, 7d Customer / 1d Admin Refresh Tokens, SHA-256 token hashes, RSA-2048/ECDSA-P256 biometrics |
-| **Scheduler & HTTP** | `node-cron` (`Asia/Jakarta`), `axios` | Daily WIB jobs (04:30, 05:00, 05:15) + Direct REST API adapter |
+| **Scheduler & HTTP** | `node-cron` (`Asia/Jakarta`), `axios` | Daily WIB jobs (05:00, 05:15) + Direct REST API adapter |
 | **Testing & API Docs** | Jest, `ts-jest`, Supertest, Postman v2.1 | Deterministic unit/integration suites + synced Postman collection |
 
 ### Core Safety Guarantees
@@ -225,7 +225,7 @@ The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false
 4. `REFRESH_TOKENS` — JWT session hashes & revocations with `chk_rt_owner` Exclusive Arc
 5. `ACCOUNTS` — Operational BNI savings accounts (`CHECK (balance >= 0)`)
 6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, circuit breaker `status`)
-7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates & inactivity tracking
+7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates & billing cycle schedule
 8. `NOTIFICATION_PREFERENCES` — 1:1 customer subscription early-warning (`days_before` 0–14) & anomaly alert toggles
 9. `NOTIFICATIONS` — General-purpose customer & admin notification inbox/delivery log with `chk_ntf_owner` Exclusive Arc & optional `dedup_key`
 10. `USER_DEVICE_TOKENS` — Customer Expo Push Tokens (`ANDROID` / `IOS`) for lock-screen push notifications via Expo Push Service
@@ -280,8 +280,8 @@ All detailed implementation rules, SQL schemas, endpoint contracts, and Jest + S
 - [AUTH.md](.requirements/AUTH.md) — `MOD-01`: Customer/Admin Auth, Refresh Rotation, RBAC & Biometric Challenge-Response
 - [ACCOUNTS.md](.requirements/ACCOUNTS.md) — `MOD-02`: Account Inquiry, Balance Adequacy & Pessimistic-Locked Atomic Debit
 - [BILLERS.md](.requirements/BILLERS.md) — `MOD-03`: Biller Catalog, Direct API Inquiry, Admin CRUD & Maintenance Circuit Breaker
-- [SUBSCRIPTIONS.md](.requirements/SUBSCRIPTIONS.md) — `MOD-04`: One-Time Biometric Mandate Hub, Calendar View, Pause/Resume/Cancel & Inactivity
-- [NOTIFICATIONS.md](.requirements/NOTIFICATIONS.md) — `MOD-05`: General Customer & Admin Notification Inbox, Expo Push Tokens (Android & iOS), Flexible H-X / Silent Subscription Preferences, >20% Price Hike & Zombie Sub Alerts
+- [SUBSCRIPTIONS.md](.requirements/SUBSCRIPTIONS.md) — `MOD-04`: One-Time Biometric Mandate Hub, Calendar View & Pause/Resume/Cancel
+- [NOTIFICATIONS.md](.requirements/NOTIFICATIONS.md) — `MOD-05`: General Customer & Admin Notification Inbox, Expo Push Tokens (Android & iOS), Flexible H-X / Silent Subscription Preferences & >20% Price Hike Alerts
 - [TRANSACTIONS.md](.requirements/TRANSACTIONS.md) — `MOD-07`: Direct Debit Engine, Idempotency, E-Receipts, Batch Monitor, Retry Queue & Audit
-- [SCHEDULER.md](.requirements/SCHEDULER.md) — `MOD-06`: Daily WIB Cron Jobs (04:30 / 05:00 / 05:15) & Admin Manual Triggers
+- [SCHEDULER.md](.requirements/SCHEDULER.md) — `MOD-06`: Daily WIB Cron Jobs (05:00 / 05:15) & Admin Manual Triggers
 - [ANALYTICS.md](.requirements/ANALYTICS.md) — `MOD-08`: Executive Fee-Based Income (FBI), Biller Rankings, KPIs & CSV Export

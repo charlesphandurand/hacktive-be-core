@@ -11,9 +11,8 @@
 
 The `subscriptions` module manages the full lifecycle of customer auto-debit mandates (`SUBSCRIPTION_MANDATES`):
 1. **One-Time Initial Biometric Mandate Registration (`FT-MND-01`):** Customer selects a biller, enters & validates their `customerRefNumber`, chooses an active BNI funding account and monthly `billingCycleDay` (1–31), and performs a **one-time biometric verification** (Fingerprint / FaceID). The backend verifies the cryptographic signature via `AuthService`, stores a SHA-256 `biometric_token`, and marks `is_biometric_verified = 'Y'`. Subsequent monthly debits execute automatically with zero biometric prompts.
-2. **Unified Subscription & Utility Calendar View (`FT-MND-02`):** Aggregates all active/paused mandates into a monthly timeline for `YYYY-MM`, normalizing month-end billing days (29/30/31), computing exact monthly commitment totals via `decimal.js`, and surfacing inactivity/price-hike badges.
+2. **Unified Subscription & Utility Calendar View (`FT-MND-02`):** Aggregates all active/paused mandates into a monthly timeline for `YYYY-MM`, normalizing month-end billing days (29/30/31), computing exact monthly commitment totals via `decimal.js`, and surfacing upcoming charge & price-hike details.
 3. **One-Tap Mandate Control (`FT-MND-03`):** Instant state transitions to `PAUSED`, `ACTIVE` (resume), or `TERMINATED` (permanent cancellation) with immediate effect on the next scheduler cycle.
-4. **Zombie Subscription Inactivity Tracking (`FT-MND-02` / User Journey):** Lists mandates flagged with `isInactivityFlagged = true` (>45 days without activity) and exposes an activity ping endpoint to clear the flag when the customer uses the service.
 
 ---
 
@@ -50,8 +49,6 @@ Dependencies:
 | `IS_BIOMETRIC_VERIFIED` | `CHAR(1)` | `oracleBooleanTransformer`, `CHECK ('Y','N')` | Must be `'Y'` on registration |
 | `STATUS` | `VARCHAR2(15)` | `CHECK ('ACTIVE','PAUSED','TERMINATED')` | Mandate lifecycle status |
 | `LAST_DETECTED_AMOUNT` | `NUMBER(15, 2)` | `decimalTransformer`, `DEFAULT 0.00` | Initial/last debited bill amount |
-| `LAST_ACTIVITY_DATE` | `DATE` | `NULL` | Updated via activity ping / registration |
-| `IS_INACTIVITY_FLAGGED` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'N'` | `'Y'` when idle > 45 days |
 | `CREATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 - **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (USER_ID, BILLER_ID, CUSTOMER_REF_NUMBER)`. *(Note: If a previously `TERMINATED` mandate shares the same tuple, decide cleanly whether to reactivate or reject `409`; recommended: reject duplicate `ACTIVE`/`PAUSED` with `409 MANDATE_ALREADY_EXISTS`, and if `TERMINATED` exists for the same `(userId, billerId, customerRefNumber)`, either update-reactivate with fresh biometric consent inside a transaction or document unique key behavior explicitly.)*
@@ -67,10 +64,8 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
 | `POST` | `/api/v1/subscriptions` | Register new auto-debit mandate with one-time biometric verification (`FT-MND-01`) |
 | `GET` | `/api/v1/subscriptions` | List customer's mandates (filter by `status`, `category`) |
 | `GET` | `/api/v1/subscriptions/calendar` | Unified monthly calendar view (`?month=YYYY-MM`) (`FT-MND-02`) |
-| `GET` | `/api/v1/subscriptions/inactivity` | List customer's flagged Zombie Subscriptions (`isInactivityFlagged = true`) |
 | `GET` | `/api/v1/subscriptions/:mandateId` | Get mandate detail with biller, account, and recent transactions |
 | `PATCH` | `/api/v1/subscriptions/:mandateId/status` | Pause, Resume, or Terminate mandate (`FT-MND-03`) |
-| `POST` | `/api/v1/subscriptions/:mandateId/activity` | Record user engagement/activity ping, resetting `lastActivityDate` & clearing inactivity flag |
 
 ### 4.1 `POST /api/v1/subscriptions` (One-Time Biometric Mandate Binding)
 - **Request Body (Zod):**
@@ -130,7 +125,6 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
       "totalEstimatedFees": "3500.00",
       "totalEstimatedWithFees": "244490.00",
       "activeCount": 2,
-      "flaggedInactivityCount": 1,
       "items": [
         {
           "mandateId": 1,
@@ -144,8 +138,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
           "estimatedAmount": "54990.00",
           "bniFee": "1500.00",
           "estimatedTotal": "56490.00",
-          "status": "ACTIVE",
-          "isInactivityFlagged": false
+          "status": "ACTIVE"
         },
         {
           "mandateId": 2,
@@ -159,8 +152,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
           "estimatedAmount": "186000.00",
           "bniFee": "2000.00",
           "estimatedTotal": "188000.00",
-          "status": "ACTIVE",
-          "isInactivityFlagged": true
+          "status": "ACTIVE"
         }
       ]
     }
@@ -198,7 +190,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
 7. Determine initial `lastDetectedAmount`:
    - If `FIXED`, use `biller.fixedAmount`.
    - If `DYNAMIC`, optionally run inquiry or default to `"0.00"` until first inquiry/debit.
-8. Insert `SUBSCRIPTION_MANDATES` with `isBiometricVerified = true`, `status = 'ACTIVE'`, `lastActivityDate = new Date()`, `isInactivityFlagged = false`.
+8. Insert `SUBSCRIPTION_MANDATES` with `isBiometricVerified = true`, `status = 'ACTIVE'`.
 
 ### 5.2 Month-End Clamping & Decimal Totals in Calendar
 - For any `month` (`YYYY-MM`), `lastDayOfMonth = new Date(year, month, 0).getDate()`.
@@ -214,7 +206,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
   1. Call `GET /api/v1/accounts/me?status=ACTIVE` to pick funding account.
   2. Call `POST /api/v1/billers/:billerId/inquiry` to validate ID and show amount/fees.
   3. Call `POST /api/v1/auth/biometrics/challenge` -> trigger `react-native-biometrics` Fingerprint/FaceID prompt -> send `{ accountId, billerId, customerRefNumber, billingCycleDay, biometricAuth }` to `POST /api/v1/subscriptions`.
-- **Calendar Screen (`PB-MND-03`):** Call `GET /api/v1/subscriptions/calendar?month=YYYY-MM`; color-code dots by `category` (`STREAMING`, `UTILITIES`, `SAAS`, `TELCO`), display `isInactivityFlagged` warning badge, and render `totalEstimatedWithFees`.
+- **Calendar Screen (`PB-MND-03`):** Call `GET /api/v1/subscriptions/calendar?month=YYYY-MM`; color-code dots by `category` (`STREAMING`, `UTILITIES`, `SAAS`, `TELCO`) and render `totalEstimatedWithFees`.
 - **One-Tap Actions (`PB-MND-04`):** Buttons for **Pause** (`{ status: 'PAUSED' }`), **Resume** (`{ status: 'ACTIVE' }`), and **Cancel** (`{ status: 'TERMINATED' }`) call `PATCH /api/v1/subscriptions/:mandateId/status`.
 
 ---
@@ -234,6 +226,5 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
 | `TC-MND-03` | `FT-MND-01` | Register mandate when biller status is `MAINTENANCE` | `503 BILLER_IN_MAINTENANCE` |
 | `TC-MND-04` | `FT-MND-01` | Register duplicate mandate (`userId`, `billerId`, `customerRefNumber`) | `409 MANDATE_ALREADY_EXISTS` |
 | `TC-MND-05` | `FT-MND-01` | Register mandate using another customer's `accountId` or `DORMANT` account | `404 ACCOUNT_NOT_FOUND` / `422 ACCOUNT_NOT_ACTIVE` |
-| `TC-MND-06` | `FT-MND-02` | Call `GET /api/v1/subscriptions/calendar?month=2026-02` with mandate on `billingCycleDay: 31` | `200 OK`, `effectiveDueDate: "2026-02-28"`, exact `decimal.js` string totals, `Netflix` shows `isInactivityFlagged: true` |
+| `TC-MND-06` | `FT-MND-02` | Call `GET /api/v1/subscriptions/calendar?month=2026-02` with mandate on `billingCycleDay: 31` | `200 OK`, `effectiveDueDate: "2026-02-28"`, exact `decimal.js` string totals |
 | `TC-MND-07` | `FT-MND-03` | Pause (`ACTIVE -> PAUSED`), Resume (`PAUSED -> ACTIVE`), Cancel (`-> TERMINATED`), then attempt Resume (`TERMINATED -> ACTIVE`) | First 3 return `200 OK`; final attempt returns `409 MANDATE_TERMINATED_IRREVERSIBLE` |
-| `TC-MND-08` | `FT-MND-02` | Customer calls `POST /api/v1/subscriptions/2/activity` on flagged Zombie sub | `200 OK`, `isInactivityFlagged` becomes `false`, `lastActivityDate` updated |

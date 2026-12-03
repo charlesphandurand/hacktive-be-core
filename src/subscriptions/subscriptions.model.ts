@@ -59,18 +59,6 @@ export class SubscriptionMandateEntity {
   })
   lastDetectedAmount!: Decimal;
 
-  @Column({ name: 'LAST_ACTIVITY_DATE', type: 'date', nullable: true })
-  lastActivityDate!: Date | null;
-
-  @Column({
-    name: 'IS_INACTIVITY_FLAGGED',
-    type: 'char',
-    length: 1,
-    default: 'N',
-    transformer: oracleBooleanTransformer,
-  })
-  isInactivityFlagged!: boolean;
-
   @CreateDateColumn({ name: 'CREATED_AT', type: 'timestamp' })
   createdAt!: Date;
 
