@@ -4,6 +4,7 @@ import { authenticate } from '../lib/middleware/authenticate';
 import { requireAdminRole, requireCustomer } from '../lib/middleware/authorize';
 import { sendSuccess } from '../lib/response';
 import authRouter from './auth/auth.route';
+import accountsRouter from './accounts/accounts.route';
 
 const apiV1Router = Router();
 
@@ -21,9 +22,9 @@ apiV1Router.get('/', (_req: Request, res: Response) => {
 
 // Implemented feature modules
 apiV1Router.use('/auth', authRouter);
+apiV1Router.use('/accounts', accountsRouter);
 
 // RBAC boundary guards for pending feature modules (replaced as each feature is built)
-apiV1Router.use('/accounts', authenticate, requireCustomer, notImplementedHandler);
 apiV1Router.use('/subscriptions', authenticate, requireCustomer, notImplementedHandler);
 apiV1Router.use('/notifications', authenticate, requireCustomer, notImplementedHandler);
 

@@ -268,16 +268,22 @@ export interface MockAccountsDataSourceBundle {
   setLockSpy: jest.Mock<void, [string]>;
 }
 
+interface TxUndoLog {
+  isActive: () => boolean;
+  recordBeforeUpdate: (accountId: number) => void;
+  recordAfterInsert: (accountId: number) => void;
+}
+
 /**
  * Creates a mocked TypeORM DataSource & QueryRunner for AccountEntity tests,
- * supporting pessimistic_write per-row locking and rollback snapshots.
+ * supporting pessimistic_write per-row locking and row-scoped rollback isolation.
  */
 export function createMockAccountsDataSource(
   store: InMemoryAccountsStore
 ): MockAccountsDataSourceBundle {
   const setLockSpy = jest.fn<void, [string]>();
 
-  const makeRepo = (lockOwnerToken?: string) => ({
+  const makeRepo = (lockOwnerToken?: string, txUndo?: TxUndoLog) => ({
     create(data: Partial<AccountEntity>): AccountEntity {
       return Object.assign(new AccountEntity(), data);
     },
@@ -319,6 +325,15 @@ export function createMockAccountsDataSource(
       return rows.map(cloneAccount);
     },
     async save(entity: Partial<AccountEntity>): Promise<AccountEntity> {
+      if (txUndo?.isActive()) {
+        if (entity.accountId && store.accounts.some((a) => a.accountId === entity.accountId)) {
+          txUndo.recordBeforeUpdate(entity.accountId);
+          return cloneAccount(store.saveAccount(entity));
+        }
+        const saved = store.saveAccount(entity);
+        txUndo.recordAfterInsert(saved.accountId);
+        return cloneAccount(saved);
+      }
       return cloneAccount(store.saveAccount(entity));
     },
     async update(
@@ -328,6 +343,9 @@ export function createMockAccountsDataSource(
       let affected = 0;
       for (const row of store.accounts) {
         if (matchesWhere(row, criteria)) {
+          if (txUndo?.isActive()) {
+            txUndo.recordBeforeUpdate(row.accountId);
+          }
           store.saveAccount({ ...row, ...partial, accountId: row.accountId });
           affected += 1;
         }
@@ -389,65 +407,101 @@ export function createMockAccountsDataSource(
     },
   });
 
-  const createManager = (lockOwnerToken?: string): EntityManager =>
+  const createManager = (lockOwnerToken?: string, txUndo?: TxUndoLog): EntityManager =>
     ({
       getRepository: <T extends ObjectLiteral>(entity: EntityTarget<T>) => {
         if (entity === AccountEntity) {
-          return makeRepo(lockOwnerToken);
+          return makeRepo(lockOwnerToken, txUndo);
         }
-        return makeRepo(lockOwnerToken);
+        return makeRepo(lockOwnerToken, txUndo);
       },
       createQueryBuilder: <T extends ObjectLiteral>(
         entityClass?: EntityTarget<T>,
         _alias?: string
       ) => {
         void entityClass;
-        return makeRepo(lockOwnerToken).createQueryBuilder();
+        return makeRepo(lockOwnerToken, txUndo).createQueryBuilder();
       },
       save: async <T extends ObjectLiteral>(
         entityOrTarget: EntityTarget<T> | T,
         maybeEntity?: T
       ) => {
         const target = typeof entityOrTarget === 'function' ? maybeEntity : entityOrTarget;
-        return makeRepo(lockOwnerToken).save(target as Partial<AccountEntity>);
+        return makeRepo(lockOwnerToken, txUndo).save(target as Partial<AccountEntity>);
       },
       findOne: async <T extends ObjectLiteral>(
         _entity: EntityTarget<T>,
         options: { where?: Record<string, unknown> }
-      ) => makeRepo(lockOwnerToken).findOne(options),
+      ) => makeRepo(lockOwnerToken, txUndo).findOne(options),
     }) as unknown as EntityManager;
 
   const createQueryRunner = (): QueryRunner => {
     const ownerToken = crypto.randomUUID();
-    let txSnapshot: AccountsStoreSnapshot | null = null;
+    const modifiedRows = new Map<number, AccountEntity | null>();
     let active = false;
-    const manager = createManager(ownerToken);
+
+    const txUndo: TxUndoLog = {
+      isActive: () => active,
+      recordBeforeUpdate: (accountId: number) => {
+        if (!modifiedRows.has(accountId)) {
+          const existing = store.accounts.find((a) => a.accountId === accountId);
+          if (existing) {
+            modifiedRows.set(accountId, cloneAccount(existing));
+          }
+        }
+      },
+      recordAfterInsert: (accountId: number) => {
+        if (!modifiedRows.has(accountId)) {
+          modifiedRows.set(accountId, null);
+        }
+      },
+    };
+
+    const manager = createManager(ownerToken, txUndo);
+
+    const applyRollback = () => {
+      for (const [accountId, prior] of modifiedRows.entries()) {
+        const idx = store.accounts.findIndex((a) => a.accountId === accountId);
+        if (prior === null) {
+          if (idx >= 0) {
+            store.accounts.splice(idx, 1);
+          }
+        } else if (idx >= 0) {
+          store.accounts[idx] = cloneAccount(prior);
+        } else {
+          store.accounts.push(cloneAccount(prior));
+        }
+      }
+      modifiedRows.clear();
+    };
 
     const runner = {
       manager,
       isTransactionActive: false,
       connect: jest.fn(async () => undefined),
       startTransaction: jest.fn(async () => {
-        txSnapshot = store.snapshot();
+        modifiedRows.clear();
         active = true;
         runner.isTransactionActive = true;
       }),
       commitTransaction: jest.fn(async () => {
-        txSnapshot = null;
+        modifiedRows.clear();
         active = false;
         runner.isTransactionActive = false;
         store.releaseRowLocks(ownerToken);
       }),
       rollbackTransaction: jest.fn(async () => {
-        if (active && txSnapshot) {
-          store.restore(txSnapshot);
+        if (active) {
+          applyRollback();
         }
-        txSnapshot = null;
         active = false;
         runner.isTransactionActive = false;
         store.releaseRowLocks(ownerToken);
       }),
       release: jest.fn(async () => {
+        if (active) {
+          applyRollback();
+        }
         active = false;
         runner.isTransactionActive = false;
         store.releaseRowLocks(ownerToken);

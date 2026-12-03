@@ -49,3 +49,29 @@ export class AccountEntity {
   @JoinColumn({ name: 'USER_ID', referencedColumnName: 'userId' })
   user?: UserEntity;
 }
+
+// =============================================================================
+// Zod Request Validation Schemas & Safe DTOs
+// =============================================================================
+
+import { z } from 'zod';
+
+export const listAccountsQuerySchema = z.object({
+  status: z.enum(['ACTIVE', 'DORMANT', 'BLOCKED']).optional(),
+});
+
+export const accountIdParamSchema = z.object({
+  accountId: z.coerce.number().int().positive(),
+});
+
+export type ListAccountsQueryDTO = z.infer<typeof listAccountsQuerySchema>;
+
+export interface AccountResponseDTO {
+  accountId: number;
+  accountNumber: string;
+  accountType: string;
+  balance: string;
+  currency: string;
+  status: AccountStatus;
+  createdAt: string;
+}
