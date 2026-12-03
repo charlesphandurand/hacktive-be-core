@@ -6,6 +6,7 @@ import { sendSuccess } from '../lib/response';
 import authRouter from './auth/auth.route';
 import accountsRouter from './accounts/accounts.route';
 import { adminBillersRouter, customerBillersRouter } from './billers/billers.route';
+import subscriptionsRouter from './subscriptions/subscriptions.route';
 
 const apiV1Router = Router();
 
@@ -26,9 +27,9 @@ apiV1Router.use('/auth', authRouter);
 apiV1Router.use('/accounts', accountsRouter);
 apiV1Router.use('/billers', customerBillersRouter);
 apiV1Router.use('/admin/billers', adminBillersRouter);
+apiV1Router.use('/subscriptions', subscriptionsRouter);
 
 // RBAC boundary guards for pending feature modules (replaced as each feature is built)
-apiV1Router.use('/subscriptions', authenticate, requireCustomer, notImplementedHandler);
 apiV1Router.use('/notifications', authenticate, requireCustomer, notImplementedHandler);
 
 apiV1Router.use(
