@@ -25,7 +25,7 @@ export function sendPaginated<T>(
   res: Response,
   statusCode: number,
   message: string,
-  data: T[],
+  data: T,
   meta: PaginationMeta
 ): Response {
   return res.status(statusCode).json({
