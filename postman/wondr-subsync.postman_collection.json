@@ -836,7 +836,184 @@
         }
       ]
     },
-    { "name": "Subscriptions", "item": [] },
+    {
+      "name": "Subscriptions",
+      "item": [
+        {
+          "name": "Register Mandate (Biometric Consent)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "pm.test('Mandate registered with biometric consent and captures mandateId', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.isBiometricVerified).to.eql(true);",
+                  "  pm.expect(json.data.status).to.eql('ACTIVE');",
+                  "  pm.environment.set('mandateId', String(json.data.mandateId));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accountId\": {{accountId}},\n  \"billerId\": {{billerId}},\n  \"customerRefNumber\": \"dimas.aditya@gmail.com\",\n  \"billingCycleDay\": 25,\n  \"biometricAuth\": {\n    \"deviceId\": \"{{deviceId}}\",\n    \"challenge\": \"{{biometricChallenge}}\",\n    \"signature\": \"{{biometricSignature}}\"\n  }\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "subscriptions"]
+            }
+          }
+        },
+        {
+          "name": "List My Mandates",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Response envelope is valid', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(Array.isArray(json.data)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions?status=ACTIVE",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "subscriptions"],
+              "query": [{ "key": "status", "value": "ACTIVE" }]
+            }
+          }
+        },
+        {
+          "name": "Get Subscription Calendar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Calendar totals are 2-decimal strings', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.totalEstimatedWithFees).to.be.a('string').and.match(/^\\d+\\.\\d{2}$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/calendar?month=2026-02",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "subscriptions", "calendar"],
+              "query": [{ "key": "month", "value": "2026-02" }]
+            }
+          }
+        },
+        {
+          "name": "Get Mandate Detail",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Detail omits biometricToken', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.data.biometricToken).to.be.undefined;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/{{mandateId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "subscriptions", "{{mandateId}}"]
+            }
+          }
+        },
+        {
+          "name": "Update Mandate Status (Pause / Resume / Terminate)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Mandate status updated cleanly', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{customerAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"PAUSED\",\n  \"reason\": \"Temporary pause by customer\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/subscriptions/{{mandateId}}/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "subscriptions", "{{mandateId}}", "status"]
+            }
+          }
+        }
+      ]
+    },
     { "name": "Notifications", "item": [] },
     { "name": "Transactions", "item": [] },
     { "name": "Scheduler", "item": [] },
