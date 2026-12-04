@@ -254,6 +254,28 @@ describe('MOD-06/07 Transactions, Direct Debit Engine & Retry Queue — HTTP Int
       expect(res.body.meta).toMatchObject({ total: 0, totalPages: 0 });
     });
 
+    it('TC-TX-33: GET /api/v1/transactions treats YYYY-MM-DD fromDate/toDate as WIB (+07:00) boundaries', async () => {
+      // 2026-12-24 23:59:59.000 WIB == 2026-12-24T16:59:59.000Z
+      fixtures.dimasSuccessTx.executedAt = new Date('2026-12-24T16:59:59.000Z');
+      // 2026-12-25 05:15:00.000 WIB (Day-H debit) == 2026-12-24T22:15:00.000Z
+      fixtures.dimasTodaySuccessTx.executedAt = new Date('2026-12-24T22:15:00.000Z');
+
+      const wibDayRes = await request(app)
+        .get('/api/v1/transactions?fromDate=2026-12-25&toDate=2026-12-25')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(wibDayRes.status).toBe(200);
+      expect(wibDayRes.body.data).toHaveLength(1);
+      expect(wibDayRes.body.data[0].transactionId).toBe(fixtures.dimasTodaySuccessTx.transactionId);
+
+      // Mixing date-only fromDate with a morning WIB ISO toDate on the same date must also succeed
+      const mixedRes = await request(app)
+        .get('/api/v1/transactions?fromDate=2026-12-25&toDate=2026-12-25T05:30:00%2B07:00')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(mixedRes.status).toBe(200);
+      expect(mixedRes.body.data).toHaveLength(1);
+      expect(mixedRes.body.data[0].transactionId).toBe(fixtures.dimasTodaySuccessTx.transactionId);
+    });
+
     it('TC-TX-32: Admin tokens rejected (403 FORBIDDEN) on customer transaction history & receipt routes', async () => {
       for (const token of [budiOpsToken, sariBizToken, rakaSuperToken]) {
         assertStandardErrorEnvelope(
