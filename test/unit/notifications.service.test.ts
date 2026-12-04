@@ -32,15 +32,11 @@ jest.mock('../../db/data-source', () => ({
   checkDatabaseHealth: jest.fn(async () => 'connected'),
 }));
 
-jest.mock(
-  '../../lib/push-notifier',
-  () => ({
-    sendExpoPushMessages: mockPushNotifier.sendExpoPushMessages,
-    getMockPushQueue: jest.fn(() => mockPushNotifier.sentBatches.flat()),
-    clearMockPushQueue: jest.fn(() => mockPushNotifier.reset()),
-  }),
-  { virtual: true }
-);
+jest.mock('../../lib/push-notifier', () => ({
+  sendExpoPushMessages: mockPushNotifier.sendExpoPushMessages,
+  getMockPushQueue: jest.fn(() => mockPushNotifier.sentBatches.flat()),
+  clearMockPushQueue: jest.fn(() => mockPushNotifier.reset()),
+}));
 
 interface SendNotificationInput {
   userId?: number | null;

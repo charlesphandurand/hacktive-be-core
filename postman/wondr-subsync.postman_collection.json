@@ -1674,7 +1674,245 @@
         }
       ]
     },
-    { "name": "Scheduler", "item": [] },
-    { "name": "Analytics", "item": [] }
+    {
+      "name": "Scheduler",
+      "item": [
+        {
+          "name": "Get Scheduler Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Scheduler status includes Asia/Jakarta timezone', function () {",
+                  "  pm.expect(pm.response.json().data.timezone).to.eql('Asia/Jakarta');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/scheduler/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "scheduler", "status"]
+            }
+          }
+        },
+        {
+          "name": "Trigger H-X Reminders Batch",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Reminder batch executed cleanly', function () {",
+                  "  pm.expect(pm.response.json().data.jobName).to.eql('DAILY_REMINDERS');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetDate\": \"{{targetDate}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/scheduler/run-reminders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "scheduler", "run-reminders"]
+            }
+          }
+        },
+        {
+          "name": "Trigger Day-H Auto-Debit Batch",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Auto-debit batch executed cleanly', function () {",
+                  "  pm.expect(pm.response.json().data.jobName).to.eql('DAILY_AUTO_DEBIT');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetDate\": \"{{targetDate}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/scheduler/run-debits",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "scheduler", "run-debits"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Analytics",
+      "item": [
+        {
+          "name": "Get Executive FBI Summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('FBI summary returns decimal strings', function () {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.summary.totalFeeBasedIncome).to.be.a('string');",
+                  "  pm.expect(d.summary.totalVolumeRupiah).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/analytics/fbi-summary?fromDate={{fromDate}}&toDate={{toDate}}&granularity=daily",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "analytics", "fbi-summary"],
+              "query": [
+                { "key": "fromDate", "value": "{{fromDate}}" },
+                { "key": "toDate", "value": "{{toDate}}" },
+                { "key": "granularity", "value": "daily" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Biller Performance Analytics",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns byBiller and byCategory arrays', function () {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.byBiller).to.be.an('array');",
+                  "  pm.expect(d.byCategory).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/analytics/billers?fromDate={{fromDate}}&toDate={{toDate}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "analytics", "billers"],
+              "query": [
+                { "key": "fromDate", "value": "{{fromDate}}" },
+                { "key": "toDate", "value": "{{toDate}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Mandate Adoption KPIs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Returns over3MandatesAdoptionPercent & biometricVerifiedPercent', function () {",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d).to.have.property('over3MandatesAdoptionPercent');",
+                  "  pm.expect(d).to.have.property('biometricVerifiedPercent');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/analytics/mandates",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "analytics", "mandates"]
+            }
+          }
+        },
+        {
+          "name": "Export FBI Report CSV",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Content-Type is text/csv', function () {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/csv');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminAccessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/admin/analytics/export?fromDate={{fromDate}}&toDate={{toDate}}&format=csv",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "admin", "analytics", "export"],
+              "query": [
+                { "key": "fromDate", "value": "{{fromDate}}" },
+                { "key": "toDate", "value": "{{toDate}}" },
+                { "key": "format", "value": "csv" }
+              ]
+            }
+          }
+        }
+      ]
+    }
   ]
 }

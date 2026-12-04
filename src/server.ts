@@ -4,12 +4,14 @@ import http from 'http';
 import { closeDatabase, initializeDatabase } from '../db/data-source';
 import { logger } from '../lib/logger';
 import { app } from './app';
+import { startSchedulerCronJobs, stopSchedulerCronJobs } from './scheduler/scheduler.route';
 
 let serverInstance: http.Server | null = null;
 let shutdownHooksRegistered = false;
 
 async function shutdown(signal: string): Promise<void> {
   logger.info('Received shutdown signal, closing HTTP server and DB pool', { signal });
+  stopSchedulerCronJobs();
 
   if (serverInstance) {
     await new Promise<void>((resolve) => {
@@ -24,6 +26,7 @@ async function shutdown(signal: string): Promise<void> {
 
 export async function startServer(): Promise<http.Server> {
   await initializeDatabase();
+  startSchedulerCronJobs();
 
   const port = Number(process.env.PORT || 3000);
   serverInstance = app.listen(port, () => {
