@@ -27,8 +27,8 @@ export function sha256(input: string): string {
 }
 
 /**
- * Parses and validates an RSA-2048 or ECDSA P-256 SPKI public key (Base64 DER or PEM).
- * Rejects malformed strings, truncated keys, and private keys.
+ * Parses and validates an RSA-2048 or ECDSA P-256 public key (SPKI or PKCS#1, Base64 DER or PEM).
+ * Strips whitespace/line breaks inserted by mobile Base64 encoders and rejects private/malformed keys.
  */
 export function parsePublicKey(publicKeyInput: string): crypto.KeyObject {
   const trimmed = publicKeyInput.trim();
@@ -40,12 +40,19 @@ export function parsePublicKey(publicKeyInput: string): crypto.KeyObject {
     let keyObj: crypto.KeyObject;
     if (trimmed.includes('-----BEGIN PUBLIC KEY-----')) {
       keyObj = crypto.createPublicKey({ key: trimmed, format: 'pem', type: 'spki' });
+    } else if (trimmed.includes('-----BEGIN RSA PUBLIC KEY-----')) {
+      keyObj = crypto.createPublicKey({ key: trimmed, format: 'pem', type: 'pkcs1' });
     } else {
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) {
+      const compact = trimmed.replace(/\s+/g, '');
+      if (!compact || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
         throw new Error('Invalid base64 public key');
       }
-      const derBuffer = Buffer.from(trimmed, 'base64');
-      keyObj = crypto.createPublicKey({ key: derBuffer, format: 'der', type: 'spki' });
+      const derBuffer = Buffer.from(compact, 'base64');
+      try {
+        keyObj = crypto.createPublicKey({ key: derBuffer, format: 'der', type: 'spki' });
+      } catch {
+        keyObj = crypto.createPublicKey({ key: derBuffer, format: 'der', type: 'pkcs1' });
+      }
     }
 
     if (keyObj.type !== 'public') {
@@ -63,8 +70,16 @@ export function parsePublicKey(publicKeyInput: string): crypto.KeyObject {
 }
 
 /**
+ * Validates a biometric public key and returns its canonical whitespace-free Base64 SPKI DER string.
+ */
+export function normalizePublicKeyToSpkiBase64(publicKeyInput: string): string {
+  const keyObj = parsePublicKey(publicKeyInput);
+  return keyObj.export({ type: 'spki', format: 'der' }).toString('base64');
+}
+
+/**
  * Verifies a Base64-encoded SHA-256 RSA/ECDSA signature against a stored public key.
- * Returns false cleanly on invalid Base64 or signature mismatch without throwing.
+ * Tolerates Base64 whitespace/newlines from mobile bridges and returns false cleanly on mismatch.
  */
 export function verifyBiometricSignature(
   challenge: string,
@@ -72,12 +87,12 @@ export function verifyBiometricSignature(
   publicKeyInput: string
 ): boolean {
   try {
-    const trimmedSig = signatureBase64.trim();
-    if (!trimmedSig || !/^[A-Za-z0-9+/]+={0,2}$/.test(trimmedSig) || trimmedSig.length % 4 !== 0) {
+    const compactSig = signatureBase64.replace(/\s+/g, '');
+    if (!compactSig || !/^[A-Za-z0-9+/]+={0,2}$/.test(compactSig) || compactSig.length % 4 !== 0) {
       return false;
     }
 
-    const sigBuffer = Buffer.from(trimmedSig, 'base64');
+    const sigBuffer = Buffer.from(compactSig, 'base64');
     if (sigBuffer.length === 0) {
       return false;
     }

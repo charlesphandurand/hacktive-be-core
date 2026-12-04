@@ -29,6 +29,8 @@ import {
   MAX_RETRY_COUNT,
   PaginatedRetryQueueResult,
   PaginatedTransactionsResult,
+  parseFromDateBoundary,
+  parseToDateBoundary,
   ProcessRetryQueueResultDTO,
   RetryQueueItemDTO,
   TransactionDTO,
@@ -62,14 +64,6 @@ function getWibTodayBounds(referenceDate: Date = new Date()): {
     startUtc: new Date(`${businessDateWib}T00:00:00.000+07:00`),
     endUtc: new Date(`${businessDateWib}T23:59:59.999+07:00`),
   };
-}
-
-function parseFromDateBoundary(raw: string): Date {
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T00:00:00.000Z`) : new Date(raw);
-}
-
-function parseToDateBoundary(raw: string): Date {
-  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(`${raw}T23:59:59.999Z`) : new Date(raw);
 }
 
 function isTransientPartnerError(err: unknown): boolean {

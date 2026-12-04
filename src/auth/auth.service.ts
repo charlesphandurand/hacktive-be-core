@@ -6,7 +6,7 @@ import {
   hashPassword,
   invalidateChallengesForDevice,
   issueBiometricChallenge as generateChallengeNonce,
-  parsePublicKey,
+  normalizePublicKeyToSpkiBase64,
   sha256,
   verifyBiometricSignature,
 } from '../../lib/crypto';
@@ -441,7 +441,7 @@ export class AuthService {
     userId: number,
     dto: BiometricEnrollDTO
   ): Promise<{ biometricId: number; deviceId: string; isActive: boolean; created: boolean }> {
-    parsePublicKey(dto.publicKey);
+    const canonicalPublicKey = normalizePublicKeyToSpkiBase64(dto.publicKey);
 
     const bioRepo = AppDataSource.getRepository(UserBiometricEntity);
     const existing = await bioRepo.findOne({
@@ -449,7 +449,7 @@ export class AuthService {
     });
 
     if (existing) {
-      existing.publicKey = dto.publicKey;
+      existing.publicKey = canonicalPublicKey;
       existing.isActive = true;
       const updated = await bioRepo.save(existing);
       return {
@@ -464,7 +464,7 @@ export class AuthService {
       bioRepo.create({
         userId,
         deviceId: dto.deviceId,
-        publicKey: dto.publicKey,
+        publicKey: canonicalPublicKey,
         isActive: true,
         lastUsedAt: null,
       })

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
@@ -1696,6 +1697,50 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
           signature: 'not!valid!base64!!',
         });
       assertStandardErrorEnvelope(badB64, 401, 'INVALID_BIOMETRIC_SIGNATURE');
+    });
+
+    it('TC-AUTH-81: accepts whitespace-wrapped Base64 and PKCS#1 RSA keys and normalizes stored key to SPKI', async () => {
+      const pubKeyObj = crypto.createPublicKey(rsaKeyPair.publicKeyPem);
+      const pkcs1DerB64 = pubKeyObj.export({ type: 'pkcs1', format: 'der' }).toString('base64');
+      const wrappedPkcs1 = pkcs1DerB64.match(/.{1,64}/g)!.join('\n');
+
+      const enrollPkcs1 = await request(app)
+        .post('/api/v1/auth/biometrics/enroll')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({ deviceId: 'device-ios-pkcs1', publicKey: wrappedPkcs1 });
+      expect(enrollPkcs1.status).toBe(201);
+
+      const stored = authStore.biometrics.find(
+        (b) => b.userId === fixtures.dimas.userId && b.deviceId === 'device-ios-pkcs1'
+      );
+      expect(stored?.publicKey).toBe(rsaKeyPair.publicKeyBase64);
+
+      const ch = await request(app)
+        .post('/api/v1/auth/biometrics/challenge')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({ deviceId: 'device-ios-pkcs1' });
+      expect(ch.status).toBe(200);
+
+      const rawSig = signBiometricChallenge(ch.body.data.challenge, rsaKeyPair.privateKeyPem);
+      const wrappedSig = rawSig.match(/.{1,64}/g)!.join('\r\n');
+
+      const verifyRes = await request(app)
+        .post('/api/v1/auth/biometrics/verify')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          deviceId: 'device-ios-pkcs1',
+          challenge: ch.body.data.challenge,
+          signature: wrappedSig,
+        });
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.verified).toBe(true);
+
+      const pkcs1Pem = pubKeyObj.export({ type: 'pkcs1', format: 'pem' }).toString();
+      const enrollPkcs1Pem = await request(app)
+        .post('/api/v1/auth/biometrics/enroll')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({ deviceId: 'device-ios-pkcs1-pem', publicKey: pkcs1Pem });
+      expect(enrollPkcs1Pem.status).toBe(201);
     });
 
     it('TC-AUTH-09: revokes device biometric key (IS_ACTIVE = N) and blocks future challenges & pending verifies', async () => {

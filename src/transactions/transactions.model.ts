@@ -86,6 +86,18 @@ export class TransactionLogEntity {
 // Zod Request Validation Schemas & DTOs
 // =============================================================================
 
+const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Parses a date or datetime query lower bound, treating YYYY-MM-DD as WIB (+07:00) start-of-day. */
+export function parseFromDateBoundary(raw: string): Date {
+  return DATE_ONLY_REGEX.test(raw) ? new Date(`${raw}T00:00:00.000+07:00`) : new Date(raw);
+}
+
+/** Parses a date or datetime query upper bound, treating YYYY-MM-DD as WIB (+07:00) end-of-day. */
+export function parseToDateBoundary(raw: string): Date {
+  return DATE_ONLY_REGEX.test(raw) ? new Date(`${raw}T23:59:59.999+07:00`) : new Date(raw);
+}
+
 const dateQueryStringSchema = z
   .string()
   .trim()
@@ -113,7 +125,9 @@ export const listCustomerTransactionsQuerySchema = z
       if (!val.fromDate || !val.toDate) {
         return true;
       }
-      return new Date(val.fromDate).getTime() <= new Date(val.toDate).getTime();
+      return (
+        parseFromDateBoundary(val.fromDate).getTime() <= parseToDateBoundary(val.toDate).getTime()
+      );
     },
     { message: 'fromDate must be less than or equal to toDate' }
   );
