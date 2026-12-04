@@ -23,13 +23,9 @@ jest.mock('../../db/data-source', () => ({
   checkDatabaseHealth: jest.fn(async () => 'connected'),
 }));
 
-jest.mock(
-  '../../lib/direct-api-client',
-  () => ({
-    directApiClient: mockDirectApiClient,
-  }),
-  { virtual: true }
-);
+jest.mock('../../lib/direct-api-client', () => ({
+  directApiClient: mockDirectApiClient,
+}));
 
 import { app } from '../../src/app';
 

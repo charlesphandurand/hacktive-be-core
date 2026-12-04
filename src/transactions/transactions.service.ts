@@ -76,26 +76,30 @@ function isTransientPartnerError(err: unknown): boolean {
   if (err instanceof ServiceUnavailableError) {
     return true;
   }
-  if (err instanceof AppError) {
+  if (err && typeof err === 'object') {
+    const candidate = err as { statusCode?: unknown; code?: unknown };
     return (
-      err.statusCode === 503 ||
-      err.statusCode === 504 ||
-      err.code === 'PARTNER_TIMEOUT' ||
-      err.code === 'PARTNER_UNAVAILABLE'
+      candidate.statusCode === 503 ||
+      candidate.statusCode === 504 ||
+      candidate.code === 'PARTNER_TIMEOUT' ||
+      candidate.code === 'PARTNER_UNAVAILABLE'
     );
   }
   return false;
 }
 
 function getPartnerResponseCode(err: unknown): string {
-  if (err instanceof AppError) {
-    if (err.code === 'PARTNER_TIMEOUT') {
+  if (err && typeof err === 'object') {
+    const candidate = err as { statusCode?: unknown; code?: unknown };
+    if (candidate.code === 'PARTNER_TIMEOUT') {
       return '504';
     }
-    if (err.code === 'PARTNER_UNAVAILABLE') {
+    if (candidate.code === 'PARTNER_UNAVAILABLE') {
       return '503';
     }
-    return String(err.statusCode);
+    if (typeof candidate.statusCode === 'number') {
+      return String(candidate.statusCode);
+    }
   }
   return '500';
 }
