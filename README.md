@@ -231,6 +231,8 @@ The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false
 10. `USER_DEVICE_TOKENS` — Customer Expo Push Tokens (`ANDROID` / `IOS`) for lock-screen push notifications via Expo Push Service
 11. `TRANSACTION_LOGS` — Immutable debit audit trail, `idempotency_key`, and `RETRY_QUEUE` state
 
+> **ERD Diagram (draw.io):** [wondr-subsync-erd.drawio](https://drive.google.com/file/d/1ZvkSrG5_bsY-cVXH64h9DO8sbt3D8j1H/view?usp=drivesdk) (local source: [.requirements/wondr-subsync-erd.drawio](.requirements/wondr-subsync-erd.drawio))
+
 ---
 
 ## 9. API & Frontend Integration Contract
@@ -277,6 +279,7 @@ All detailed implementation rules, SQL schemas, endpoint contracts, and Jest + S
 
 - [CODING_RULES.md](.requirements/CODING_RULES.md) — Architecture, strict `decimal.js` rules, Oracle/TypeORM conventions, Postman sync policy
 - [DATABASE_SCHEMA.md](.requirements/DATABASE_SCHEMA.md) — Complete 11-table Oracle 23ai DDL, ERD, seed data, and core queries
+- [wondr-subsync-erd.drawio](https://drive.google.com/file/d/1ZvkSrG5_bsY-cVXH64h9DO8sbt3D8j1H/view?usp=drivesdk) — Visual 11-table Oracle 23ai ERD diagram (draw.io)
 - [AUTH.md](.requirements/AUTH.md) — `MOD-01`: Customer/Admin Auth, Refresh Rotation, RBAC & Biometric Challenge-Response
 - [ACCOUNTS.md](.requirements/ACCOUNTS.md) — `MOD-02`: Account Inquiry, Balance Adequacy & Pessimistic-Locked Atomic Debit
 - [BILLERS.md](.requirements/BILLERS.md) — `MOD-03`: Biller Catalog, Direct API Inquiry, Admin CRUD & Maintenance Circuit Breaker
