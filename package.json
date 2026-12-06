@@ -17,6 +17,7 @@
     "test:integration": "jest test/integration --runInBand --passWithNoTests",
     "test:cov": "jest --coverage --passWithNoTests",
     "db:seed": "ts-node db/seeds/seed.ts",
+    "db:migration": "typeorm-ts-node-commonjs migration:run -d db/data-source.ts",
     "migration:run": "typeorm-ts-node-commonjs migration:run -d db/data-source.ts",
     "migration:revert": "typeorm-ts-node-commonjs migration:revert -d db/data-source.ts",
     "migration:show": "typeorm-ts-node-commonjs migration:show -d db/data-source.ts"

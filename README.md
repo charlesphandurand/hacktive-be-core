@@ -12,13 +12,12 @@
 2. [Modular Repository Structure](#2-modular-repository-structure)
 3. [Prerequisites](#3-prerequisites)
 4. [Quick Start & Local Installation](#4-quick-start--local-installation)
-5. [Docker & Oracle Database 23ai Setup](#5-docker--oracle-database-23ai-setup)
-6. [Environment Variables Reference](#6-environment-variables-reference)
-7. [NPM Scripts](#7-npm-scripts)
-8. [Database Architecture Summary](#8-database-architecture-summary)
-9. [API & Frontend Integration Contract](#9-api--frontend-integration-contract)
-10. [Testing & Postman Collection Synchronization](#10-testing--postman-collection-synchronization)
-11. [Agent AI & Feature Specifications Index](#11-agent-ai--feature-specifications-index)
+5. [Environment Variables Reference](#5-environment-variables-reference)
+6. [NPM Scripts](#6-npm-scripts)
+7. [Database Architecture Summary](#7-database-architecture-summary)
+8. [API & Frontend Integration Contract](#8-api--frontend-integration-contract)
+9. [Testing & Postman Collection Synchronization](#9-testing--postman-collection-synchronization)
+10. [Agent AI & Feature Specifications Index](#10-agent-ai--feature-specifications-index)
 
 ---
 
@@ -46,8 +45,6 @@
 ```text
 core-be/
 ├── .requirements/                # Authoritative Agent AI & feature specifications
-├── docker/
-│   └── oracle/init/01_schema.sql # Automatic Oracle 23ai 11-table DDL bootstrap
 ├── postman/                      # Exported Postman Collection v2.1 & environment (created/updated with tests)
 │   ├── wondr-subsync.postman_collection.json
 │   └── wondr-subsync.postman_environment.json
@@ -82,9 +79,6 @@ core-be/
 │   └── integration/
 ├── .env.example
 ├── .gitignore
-├── .dockerignore
-├── Dockerfile
-├── docker-compose.yml
 ├── jest.config.js
 ├── tsconfig.json
 ├── tsconfig.build.json
@@ -103,17 +97,8 @@ core-be/
 
 ## 4. Quick Start & Local Installation
 
-1. **Clone & enter the repository:**
-   ```bash
-   cd core-be
-   ```
-
-2. **Install Node.js dependencies:**
-   ```bash
-   npm install
-   ```
-
-3. **Create your local `.env` file:**
+1. **Start Docker + Oracle Database** and make sure the container status is `healthy` (`docker ps`).
+2. **Create and configure `.env`** from `.env.example`:
    ```bash
    # PowerShell
    Copy-Item .env.example .env
@@ -121,60 +106,24 @@ core-be/
    # Bash / macOS / Linux
    cp .env.example .env
    ```
-   Update `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, and `ORACLE_PASSWORD` in `.env` as needed for your local environment.
-
-4. **Start Oracle Database Free `23.26.4.0-lite` (via Docker Compose):**
+   Update the Oracle database values (`ORACLE_PWD`, `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT_STRING`) to match your Oracle password and setup.
+3. **Install dependencies** (if you haven't already) and **run database migrations**:
    ```bash
-   docker compose up -d oracle-db
+   npm install
+   npm run db:migration
    ```
-   Wait until `subsync-oracle-free-lite` reports `healthy` (via `/opt/oracle/checkDBStatus.sh`):
-   ```bash
-   docker compose ps
-   ```
-
-5. **Seed sample test data (once `db/seeds/seed.ts` is implemented):**
+4. **Seed sample data:**
    ```bash
    npm run db:seed
    ```
-
-6. **Run the development server:**
+5. **Run the local development server:**
    ```bash
    npm run dev
    ```
 
 ---
 
-## 5. Docker & Oracle Database 23ai Setup
-
-This project uses the official **`container-registry.oracle.com/database/free:23.26.4.0-lite`** image for lightweight Oracle Database 23ai / 26ai Free startup without requiring Oracle Instant Client on your host machine (`oracledb` runs in **Thin Mode**).
-
-### Mode A: Database Only (Recommended for Local Development)
-Runs Oracle Database Free `23.26.4.0-lite` in Docker on `localhost:1521/FREEPDB1` while you run `npm run dev` or `npm test` on your host:
-```bash
-docker compose up -d oracle-db
-```
-On first startup, `docker/oracle/init/01_schema.sql` (mounted at `/opt/oracle/scripts/setup`) creates the `SUBSYNC` user in `FREEPDB1` and initializes all **11 tables** and **9 performance indexes** automatically.
-
-> **Already running your own `23.26.4.0-lite` container locally?**  
-> Keep your existing container running on port `1521` and execute `docker/oracle/init/01_schema.sql` once against `FREEPDB1` as `SYS AS SYSDBA` (using SQLcl, SQL Developer, or `docker exec -i <container> sqlplus sys/<ORACLE_PWD>@localhost:1521/FREEPDB1 as sysdba < docker/oracle/init/01_schema.sql`), then set `ORACLE_USER`, `ORACLE_PASSWORD`, and `ORACLE_CONNECT_STRING=localhost:1521/FREEPDB1` in `.env`.
-
-### Mode B: Full Containerized Stack (`oracle-db` + `core-be`)
-The `core-be` service uses the `app` Compose profile so you can build and run the compiled API container alongside Oracle DB:
-```bash
-docker compose --profile app up -d --build
-```
-Inside the Compose network, `core-be` automatically connects to `oracle-db:1521/FREEPDB1`.
-
-### Resetting the Oracle Database Volume
-To wipe persisted database data and re-run `01_schema.sql` cleanly:
-```bash
-docker compose down -v
-docker compose up -d oracle-db
-```
-
----
-
-## 6. Environment Variables Reference
+## 5. Environment Variables Reference
 
 | Variable | Default / Example | Purpose |
 | :--- | :--- | :--- |
@@ -200,7 +149,7 @@ docker compose up -d oracle-db
 
 ---
 
-## 7. NPM Scripts
+## 6. NPM Scripts
 
 | Script | Command | Description |
 | :--- | :--- | :--- |
@@ -212,11 +161,12 @@ docker compose up -d oracle-db
 | `npm run test:unit` | `jest test/unit --passWithNoTests` | Run pure unit tests |
 | `npm run test:integration` | `jest test/integration --runInBand --passWithNoTests` | Run Supertest HTTP integration tests serially |
 | `npm run test:cov` | `jest --coverage --passWithNoTests` | Run tests with coverage reporting |
+| `npm run db:migration` | `typeorm-ts-node-commonjs migration:run -d db/data-source.ts` | Run TypeORM database migrations |
 | `npm run db:seed` | `ts-node db/seeds/seed.ts` | Run idempotent development seed script |
 
 ---
 
-## 8. Database Architecture Summary
+## 7. Database Architecture Summary
 
 The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false` at all times):
 1. `USERS` — Mobile banking customers (`wondr by BNI`)
@@ -235,7 +185,7 @@ The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false
 
 ---
 
-## 9. API & Frontend Integration Contract
+## 8. API & Frontend Integration Contract
 
 - **Base URL:** `/api/v1`
 - **Authentication:** `Authorization: Bearer <accessToken>`
@@ -266,14 +216,14 @@ The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false
 
 ---
 
-## 10. Testing & Postman Collection Synchronization
+## 9. Testing & Postman Collection Synchronization
 
 - `test/setup.ts` automatically sets `NODE_ENV=test`, `SCHEDULER_ENABLED=false`, `DIRECT_API_MOCK_MODE=true`, and `TZ=Asia/Jakarta`.
 - **Mandatory Rule:** Whenever any feature test suite (`test/unit/<feature>.*.test.ts` or `test/integration/<feature>.*.test.ts`) is created or updated, the Postman Collection ([postman/wondr-subsync.postman_collection.json](postman/wondr-subsync.postman_collection.json)) and environment template ([postman/wondr-subsync.postman_environment.json](postman/wondr-subsync.postman_environment.json)) **must** also be created/updated with matching feature folders, Zod-valid payloads, and token-capture test scripts.
 
 ---
 
-## 11. Agent AI & Feature Specifications Index
+## 10. Agent AI & Feature Specifications Index
 
 All detailed implementation rules, SQL schemas, endpoint contracts, and Jest + Supertest test matrices live in [`.requirements/`](.requirements):
 
