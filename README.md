@@ -48,8 +48,9 @@ core-be/
 ├── postman/                      # Exported Postman Collection v2.1 & environment (created/updated with tests)
 │   ├── wondr-subsync.postman_collection.json
 │   └── wondr-subsync.postman_environment.json
-├── db/                           # Global TypeORM DataSource, migrations, and seeds
+├── db/                           # Global TypeORM DataSource, user init, migrations, and seeds
 │   ├── data-source.ts
+│   ├── init-user.ts
 │   ├── migrations/
 │   └── seeds/
 ├── lib/                          # Shared utilities, adapters, and middleware
@@ -106,17 +107,17 @@ core-be/
    # Bash / macOS / Linux
    cp .env.example .env
    ```
-   Update the Oracle database values (`ORACLE_PWD`, `ORACLE_USER`, `ORACLE_PASSWORD`, `ORACLE_CONNECT_STRING`) to match your Oracle password and setup.
-3. **Install dependencies** (if you haven't already) and **run database migrations**:
+   Update the Oracle database values:
+   - `ORACLE_PWD`: your Oracle container's `SYS` password
+   - `ORACLE_USER` & `ORACLE_PASSWORD`: the application schema user and password to create/use in `FREEPDB1`
+   - `ORACLE_CONNECT_STRING`: `localhost:1521/FREEPDB1`
+3. **Install dependencies and initialize the database** (creates/syncs `ORACLE_USER`, runs migrations, and seeds sample data):
    ```bash
    npm install
-   npm run db:migration
+   npm run db:setup
    ```
-4. **Seed sample data:**
-   ```bash
-   npm run db:seed
-   ```
-5. **Run the local development server:**
+   *(Or run each step individually: `npm run db:init` -> `npm run db:migration` -> `npm run db:seed`.)*
+4. **Run the local development server:**
    ```bash
    npm run dev
    ```
@@ -161,8 +162,10 @@ core-be/
 | `npm run test:unit` | `jest test/unit --passWithNoTests` | Run pure unit tests |
 | `npm run test:integration` | `jest test/integration --runInBand --passWithNoTests` | Run Supertest HTTP integration tests serially |
 | `npm run test:cov` | `jest --coverage --passWithNoTests` | Run tests with coverage reporting |
+| `npm run db:init` | `ts-node db/init-user.ts` | Idempotently create/sync `ORACLE_USER` in `FREEPDB1` from `.env` |
 | `npm run db:migration` | `typeorm-ts-node-commonjs migration:run -d db/data-source.ts` | Run TypeORM database migrations |
 | `npm run db:seed` | `ts-node db/seeds/seed.ts` | Run idempotent development seed script |
+| `npm run db:setup` | `npm run db:init && npm run db:migration && npm run db:seed` | Full DB bootstrap (user + migrations + seed) |
 
 ---
 
