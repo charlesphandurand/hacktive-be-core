@@ -726,6 +726,12 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
         .post('/api/v1/auth/refresh')
         .send({ refreshToken: rt1 });
       assertStandardErrorEnvelope(replayRes, 401, 'TOKEN_REVOKED');
+
+      // Reuse detection: the replay also revokes the rotated successor (same token family).
+      const successorRes = await request(app)
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: firstRotate.body.data.refreshToken });
+      assertStandardErrorEnvelope(successorRes, 401, 'TOKEN_REVOKED');
     });
 
     it('TC-AUTH-32: rejects expired refresh token (both expired JWT and expired DB EXPIRES_AT) with 401 TOKEN_EXPIRED', async () => {

@@ -1,4 +1,5 @@
 import { Request } from 'express';
+import { IsNull } from 'typeorm';
 import { AppDataSource } from '../../db/data-source';
 import {
   comparePassword,
@@ -263,6 +264,11 @@ export class AuthService {
     }
 
     if (existing.isRevoked) {
+      // Reuse of a revoked token = likely theft: revoke the whole family (same owner + device) so the thief's rotated token dies too.
+      await rtRepo.update(
+        { userId: existing.userId ?? IsNull(), adminId: existing.adminId ?? IsNull(), deviceInfo: existing.deviceInfo ?? IsNull(), isRevoked: false },
+        { isRevoked: true }
+      );
       throw new UnauthorizedError('TOKEN_REVOKED', 'Refresh token has been revoked');
     }
 
