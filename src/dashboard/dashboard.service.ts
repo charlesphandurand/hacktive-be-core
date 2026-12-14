@@ -15,7 +15,6 @@ import {
 } from './dashboard.model';
 
 const DAY_MS = 86_400_000;
-const MIN_TREND_DAYS = 14;
 const MAX_RANGE_DAYS = 366;
 /** p95 above this is "Waspada" (matches the Figma incident chart: Normal ≤ 400 ms). */
 export const LATENCY_THRESHOLD_MS = 400;
@@ -67,23 +66,21 @@ export class DashboardService {
       throw new BadRequestError('DATE_RANGE_TOO_LONG', `Date range must be at most ${MAX_RANGE_DAYS} days`);
     }
 
-    const trendFrom = [fromDate, addDays(toDate, -(MIN_TREND_DAYS - 1))].sort()[0];
-    const trendStartUtc = new Date(`${trendFrom}T00:00:00.000+07:00`);
-
     const [billers, rows] = await Promise.all([
       AppDataSource.getRepository(BillerEntity).find(),
       AppDataSource.getRepository(TransactionLogEntity)
         .createQueryBuilder('t')
         .leftJoinAndSelect('t.mandate', 'm')
-        .where('t.executedAt >= :from', { from: trendStartUtc })
+        .where('t.executedAt >= :from', { from: startUtc })
         .andWhere('t.executedAt <= :to', { to: endUtc })
         .getMany(),
     ]);
     const billerById = new Map(billers.map((b) => [b.billerId, b]));
 
-    const trend = new Map<string, { success: number; failed: number }>();
-    for (let d = trendFrom; d <= toDate; d = addDays(d, 1)) {
-      trend.set(d, { success: 0, failed: 0 });
+    const trend = new Map<string, { success: number; failed: number; retry: number }>();
+    // Trend covers exactly the selected range so the chart matches the period filter.
+    for (let d = fromDate; d <= toDate; d = addDays(d, 1)) {
+      trend.set(d, { success: 0, failed: 0, retry: 0 });
     }
 
     const kpi = { total: 0, success: 0, failed: 0, retry: 0, pending: 0 };
@@ -101,11 +98,9 @@ export class DashboardService {
 
       const day = trend.get(getWibDateString(tx.executedAt));
       if (day && tx.status === 'SUCCESS') day.success += 1;
-      if (day && (tx.status === 'FAILED' || tx.status === 'RETRY_QUEUE')) day.failed += 1;
+      if (day && tx.status === 'FAILED') day.failed += 1;
+      if (day && tx.status === 'RETRY_QUEUE') day.retry += 1;
 
-      if (tx.executedAt < startUtc) {
-        continue;
-      }
       kpi.total += 1;
       categories.set(biller.category, (categories.get(biller.category) ?? 0) + 1);
       const b = perBiller.get(biller.billerId) ?? { total: 0, success: 0, failed: 0, retry: 0 };

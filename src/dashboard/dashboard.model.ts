@@ -29,7 +29,7 @@ export interface OverviewDTO {
     feeBasedIncome: string;
   };
   /** One point per WIB day; spans at least 14 days so the chart always has a trend. */
-  trend: Array<{ date: string; success: number; failed: number }>;
+  trend: Array<{ date: string; success: number; failed: number; retry: number }>;
   categories: Array<{ category: BillerCategory; total: number }>;
   topBillers: Array<{
     billerId: number;
