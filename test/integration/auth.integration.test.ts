@@ -34,6 +34,13 @@ jest.mock('../../db/data-source', () => ({
 
 import { app } from '../../src/app';
 
+// Admin login sets the refresh token as an httpOnly cookie instead of returning it in the body.
+function adminRefreshCookie(res: request.Response): string {
+  const raw = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.startsWith('subsync_rt='));
+  expect(raw).toMatch(/HttpOnly/);
+  return decodeURIComponent(raw!.split(';')[0].slice('subsync_rt='.length));
+}
+
 function assertStandardErrorEnvelope(
   res: request.Response,
   expectedStatus: number,
@@ -515,7 +522,7 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
         expect(accessPayload.exp! - accessPayload.iat!).toBe(900);
 
         const rtRow = authStore.refreshTokens.find(
-          (t) => t.tokenHash === sha256Hex(res.body.data.refreshToken)
+          (t) => t.tokenHash === sha256Hex(adminRefreshCookie(res))
         );
         expect(rtRow).toBeDefined();
         expect(rtRow!.adminId).toBe(c.adminId);
@@ -608,7 +615,7 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
       expect(custRes.status).toBe(200);
 
       const adminRt = jwt.verify(
-        adminRes.body.data.refreshToken,
+        adminRefreshCookie(adminRes),
         TEST_JWT_REFRESH_SECRET
       ) as jwt.JwtPayload;
       const custRt = jwt.verify(
@@ -669,7 +676,7 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
         password: TEST_DEFAULT_PASSWORD,
       });
       expect(loginRes.status).toBe(200);
-      const rt1 = loginRes.body.data.refreshToken as string;
+      const rt1 = adminRefreshCookie(loginRes);
 
       const refreshRes = await request(app)
         .post('/api/v1/auth/refresh')
@@ -806,8 +813,11 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
     });
 
     it('TC-AUTH-36: enforces Zod validation on /refresh (missing, empty, 19 chars, non-string)', async () => {
+      // No body token and no cookie: nothing to rotate.
+      const missing = await request(app).post('/api/v1/auth/refresh').send({});
+      assertStandardErrorEnvelope(missing, 401, 'TOKEN_NOT_FOUND');
+
       const invalidBodies = [
-        {},
         { refreshToken: '' },
         { refreshToken: '1234567890123456789' },
         { refreshToken: 12345678901234567890 },
@@ -868,7 +878,7 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
         password: TEST_DEFAULT_PASSWORD,
       });
       expect(admLogin.status).toBe(200);
-      const admRt = admLogin.body.data.refreshToken as string;
+      const admRt = adminRefreshCookie(admLogin);
 
       const admLogout = await request(app)
         .post('/api/v1/auth/logout')
@@ -949,8 +959,32 @@ describe('MOD-01 Auth & Session Management — HTTP Integration Tests (Supertest
         .post('/api/v1/auth/logout')
         .send({ refreshToken: 'short-token-19chars' });
 
-      assertStandardErrorEnvelope(missingRes, 400, 'VALIDATION_ERROR');
+      // No body token and no cookie: logout just clears the cookie (idempotent).
+      expect(missingRes.status).toBe(200);
+      expect(missingRes.body.data.revoked).toBe(false);
       assertStandardErrorEnvelope(shortRes, 400, 'VALIDATION_ERROR');
+    });
+
+    it('admin web session: refresh and logout via httpOnly cookie, token never in body', async () => {
+      const login = await request(app).post('/api/v1/auth/admin/login').send({
+        username: 'budi.ops',
+        password: TEST_DEFAULT_PASSWORD,
+      });
+      expect(login.status).toBe(200);
+      expect(login.body.data.refreshToken).toBeUndefined();
+      const rt1 = adminRefreshCookie(login);
+
+      const refreshed = await request(app).post('/api/v1/auth/refresh').set('Cookie', `subsync_rt=${rt1}`).send({});
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.body.data.refreshToken).toBeUndefined();
+      const rt2 = adminRefreshCookie(refreshed);
+      expect(rt2).not.toBe(rt1);
+      expect(authStore.refreshTokens.find((t) => t.tokenHash === sha256Hex(rt1))?.isRevoked).toBe(true);
+
+      const out = await request(app).post('/api/v1/auth/logout').set('Cookie', `subsync_rt=${rt2}`).send({});
+      expect(out.status).toBe(200);
+      expect(out.body.data.revoked).toBe(true);
+      expect(String(out.headers['set-cookie'])).toMatch(/subsync_rt=;/);
     });
 
     it('TC-AUTH-43: revoking Device 1 leaves Device 2 refresh session active', async () => {

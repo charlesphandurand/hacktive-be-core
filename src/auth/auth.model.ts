@@ -172,12 +172,13 @@ export const adminLoginSchema = z.object({
   deviceInfo: z.string().max(150).optional(),
 });
 
+// Optional: the web admin sends it as an httpOnly cookie instead of the body.
 export const refreshTokenSchema = z.object({
-  refreshToken: z.string().min(20),
+  refreshToken: z.string().min(20).optional(),
 });
 
 export const logoutSchema = z.object({
-  refreshToken: z.string().min(20),
+  refreshToken: z.string().min(20).optional(),
 });
 
 export const biometricEnrollSchema = z.object({
