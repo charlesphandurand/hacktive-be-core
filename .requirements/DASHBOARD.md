@@ -9,8 +9,8 @@
 
 The `dashboard` module provides read-only operational visibility accessible to all authenticated admin roles (`ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN`):
 1. **Batch & Transaction Overview (`/overview`):** Aggregated KPI counts, settled volume, Fee-Based Income (FBI), minimum 14-day daily WIB trend series, category breakdown, and top billers for a configurable date range (up to 366 days).
-2. **Per-Biller Health Monitor (`/biller-health`):** Live operational health classification (`NORMAL`, `WASPADA`, `DEGRADED`, `MAINTENANCE`, `INACTIVE`), settlement state (`NORMAL`, `TERTUNDA`, `DITUNDA`), today's (or 7-day fallback) success/error rates, retry queue depth, and simulated partner p95 latency (`LATENCY_THRESHOLD_MS = 400`).
-3. **Biller Incident Drill-Down (`/billers/:billerId/incident`):** Detailed incident view combining biller health, maintenance reason/reactivation schedule, simulated latency series, held transaction/amount/fee impact, and timeline events.
+2. **Per-Biller Health Monitor (`/biller-health`):** Live operational health classification (`NORMAL`, `WASPADA`, `DEGRADED`, `MAINTENANCE`, `INACTIVE`), settlement state (`NORMAL`, `TERTUNDA`, `DITUNDA`), today's (or 7-day fallback) success rate, partner-side error rate (excluding customer `422 BALANCE` errors), retry queue depth, recency/recovery metadata (`lastTransactionStatus`, `lastTransactionAt`, `lastSuccessAt`, `lastPartnerErrorAt`, `consecutiveSuccesses`, `isRecovering`), and simulated partner p95 latency (`LATENCY_THRESHOLD_MS = 400`).
+3. **Biller Incident Drill-Down (`/billers/:billerId/incident`):** Detailed incident view combining biller health/recovery metadata, maintenance reason/reactivation schedule, simulated latency series, held transaction/amount/fee impact, and timeline events (including a `tone: 'success'` recovery event when recent transactions succeed after earlier timeouts/queued retries).
 
 ---
 
@@ -50,9 +50,15 @@ Base Prefix: `/api/v1/admin/dashboard` (All routes require `authenticate` + `req
 
 ---
 
-## 4. Health & Simulation Rules
+## 4. Health, Recency & Recovery Rules
 
-1. **WIB Day Boundaries:** All daily counts and trend buckets use `Asia/Jakarta` (UTC+7) via `getWibDateString` and `resolveWibDateRange`.
+1. **WIB Day Boundaries:** All daily counts (`todayTotal`, `todaySuccess`, `todayFailed`, `todayRetry`, `successRatePercent`) and trend buckets use `Asia/Jakarta` (UTC+7) via `getWibDateString` and `resolveWibDateRange`.
 2. **Minimum 14-Day Trend Window:** Even when `fromDate === toDate` (single day), `trend` spans at least 14 WIB days ending on `toDate` so dashboard charts always render a meaningful series.
-3. **Simulated Partner Latency:** `latencyP95Ms` is derived deterministically per biller code (FNV-1a hash + ±10% jitter) for operational UI/demo visualization (`null` when biller is not `ACTIVE`), with `LATENCY_THRESHOLD_MS = 400` separating `NORMAL` from `WASPADA`.
-4. **Money Precision:** All monetary totals (`settledVolume`, `feeBasedIncome`, `heldAmount`, `heldFee`) and percentages are computed via `decimal.js` (`Money`) and serialized as fixed 2-decimal strings.
+3. **Partner-Only Error Classification:** Customer-side `422` (`BALANCE` / `Insufficient Balance` / `DORMANT`) failures remain counted in `todayFailed` and `successRatePercent`, but are excluded from partner degradation (`errorRatePercent` and `DEGRADED` status) because the partner Direct API was not at fault.
+4. **Sliding-Window Live Health & Same-Day Recovery (`RECENT_WINDOW_SIZE = 10`, `RECOVERY_STABLE_STREAK = 3`):**
+   - `BillerHealthDTO` exposes `lastTransactionStatus`, `lastTransactionAt`, `lastSuccessAt`, `lastPartnerErrorAt`, `consecutiveSuccesses`, and `isRecovering` (`true` when today had earlier partner errors and the trailing partner call(s) succeeded).
+   - Live degradation (`DEGRADED`) evaluates the latest `RECENT_WINDOW_SIZE` (`10`) partner transactions today (`>= 3` calls with `>= 15%` partner error rate OR `>= 3` partner timeouts) and only remains `DEGRADED` while `isRecovering === false`.
+   - Once the partner succeeds again (`isRecovering === true`), `health` steps down from `DEGRADED` to `WASPADA` while `retryQueue > 0` or `consecutiveSuccesses < RECOVERY_STABLE_STREAK`, and returns to `NORMAL` (with `settlement: 'NORMAL'` and `incidentSince: null`) once `retryQueue === 0` and `consecutiveSuccesses >= 3` (subject to latency threshold).
+   - When `isRecovering` is true alongside an earlier incident or queued items, `GET /billers/:billerId/incident` appends a `Transaksi terbaru berhasil` (`tone: 'success'`) timeline event.
+5. **Simulated Partner Latency:** `latencyP95Ms` is derived deterministically per biller code (FNV-1a hash + ±10% jitter) for operational UI/demo visualization (`null` when biller is not `ACTIVE`), with `LATENCY_THRESHOLD_MS = 400` separating `NORMAL` from `WASPADA` (and elevated `1500–2100 ms` only while `activelyDegraded`).
+6. **Money Precision:** All monetary totals (`settledVolume`, `feeBasedIncome`, `heldAmount`, `heldFee`) and percentages are computed via `decimal.js` (`Money`) and serialized as fixed 2-decimal strings.

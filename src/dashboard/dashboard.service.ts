@@ -18,6 +18,35 @@ const DAY_MS = 86_400_000;
 const MAX_RANGE_DAYS = 366;
 /** p95 above this is "Waspada" (matches the Figma incident chart: Normal ≤ 400 ms). */
 export const LATENCY_THRESHOLD_MS = 400;
+/** Trailing partner transactions inspected for live health & degradation recovery. */
+export const RECENT_WINDOW_SIZE = 10;
+/** Consecutive trailing SUCCESS calls before a recovering biller with no backlog returns to NORMAL. */
+export const RECOVERY_STABLE_STREAK = 3;
+
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function toIso(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return toDate(value).toISOString();
+}
+
+function isPartnerFailure(tx: TransactionLogEntity): boolean {
+  return (
+    (tx.status === 'FAILED' || tx.status === 'RETRY_QUEUE') &&
+    failureGroupOf(tx.responseCode) !== 'BALANCE'
+  );
+}
+
+function isPartnerTimeout(tx: TransactionLogEntity): boolean {
+  return (
+    (tx.status === 'FAILED' || tx.status === 'RETRY_QUEUE') &&
+    failureGroupOf(tx.responseCode) === 'TIMEOUT'
+  );
+}
 
 function rate(part: number, total: number): string {
   return total <= 0 ? '0.00' : Money.toFixed2(Money.div(Money.mul(part, 100), total));
@@ -169,7 +198,7 @@ export class DashboardService {
 
     const queued = await AppDataSource.getRepository(TransactionLogEntity)
       .createQueryBuilder('t')
-      .innerJoin('t.mandate', 'm')
+      .innerJoinAndSelect('t.mandate', 'm')
       .where('t.status = :status', { status: 'RETRY_QUEUE' })
       .andWhere('m.billerId = :billerId', { billerId })
       .orderBy('t.executedAt', 'ASC')
@@ -208,10 +237,18 @@ export class DashboardService {
     }
     if (queued.length > 0) {
       events.push({
-        at: queued[queued.length - 1].executedAt.toISOString(),
+        at: toDate(queued[queued.length - 1].executedAt).toISOString(),
         title: `${queued.length} transaksi masuk RETRY_QUEUE`,
         detail: 'Idempotency key dipertahankan, retry tidak menyebabkan debet ganda',
         tone: 'warning',
+      });
+    }
+    if (dto.isRecovering && dto.lastSuccessAt && (since || queued.length > 0)) {
+      events.push({
+        at: dto.lastSuccessAt,
+        title: 'Transaksi terbaru berhasil',
+        detail: `${dto.consecutiveSuccesses} transaksi terakhir sukses · partner terdeteksi pulih`,
+        tone: 'success',
       });
     }
     if (biller.maintenanceAt) {
@@ -288,53 +325,135 @@ export class DashboardService {
     const mandateCount = count(mandates, (m) => m.billerId);
     const queueCount = count(queued, txBillerId);
 
-    type Agg = { total: number; success: number; failed: number; retry: number; timeouts: number; firstTimeout: Date | null; weekTotal: number; weekSuccess: number };
+    type Agg = {
+      total: number;
+      success: number;
+      failed: number;
+      retry: number;
+      weekTotal: number;
+      weekSuccess: number;
+      todayTxs: TransactionLogEntity[];
+    };
     const agg = new Map<number, Agg>();
     for (const tx of recent) {
       const id = txBillerId(tx);
       if (id === undefined) continue;
-      const a = agg.get(id) ?? { total: 0, success: 0, failed: 0, retry: 0, timeouts: 0, firstTimeout: null, weekTotal: 0, weekSuccess: 0 };
+      const a = agg.get(id) ?? {
+        total: 0,
+        success: 0,
+        failed: 0,
+        retry: 0,
+        weekTotal: 0,
+        weekSuccess: 0,
+        todayTxs: [],
+      };
       agg.set(id, a);
       a.weekTotal += 1;
       if (tx.status === 'SUCCESS') a.weekSuccess += 1;
-      if (tx.executedAt < todayStart) continue;
+      if (toDate(tx.executedAt) < todayStart) continue;
 
       a.total += 1;
+      a.todayTxs.push(tx);
       if (tx.status === 'SUCCESS') a.success += 1;
       if (tx.status === 'FAILED') a.failed += 1;
       if (tx.status === 'RETRY_QUEUE') a.retry += 1;
-      if ((tx.status === 'FAILED' || tx.status === 'RETRY_QUEUE') && failureGroupOf(tx.responseCode) === 'TIMEOUT') {
-        a.timeouts += 1;
-        if (!a.firstTimeout || tx.executedAt < a.firstTimeout) a.firstTimeout = tx.executedAt;
-      }
     }
 
     return billers.map((biller) => {
       const a = agg.get(biller.billerId);
       const total = a?.total ?? 0;
-      const bad = (a?.failed ?? 0) + (a?.retry ?? 0);
-      const errorRate = total > 0 ? (bad / total) * 100 : 0;
       const live = biller.status === 'ACTIVE';
-      const degraded = live && ((total >= 3 && errorRate >= 15) || (a?.timeouts ?? 0) >= 3);
+      const retryQueue = queueCount.get(biller.billerId) ?? 0;
+
+      const todayTxs = (a?.todayTxs ?? [])
+        .slice()
+        .sort(
+          (x, y) =>
+            toDate(x.executedAt).getTime() - toDate(y.executedAt).getTime() ||
+            x.transactionId - y.transactionId
+        );
+
+      const lastTx = todayTxs.length > 0 ? todayTxs[todayTxs.length - 1] : null;
+      const partnerTxs = todayTxs.filter(
+        (tx) => tx.status === 'SUCCESS' || isPartnerFailure(tx)
+      );
+      const partnerErrors = partnerTxs.filter(isPartnerFailure);
+
+      let lastSuccessTx: TransactionLogEntity | null = null;
+      for (let i = todayTxs.length - 1; i >= 0; i--) {
+        if (todayTxs[i].status === 'SUCCESS') {
+          lastSuccessTx = todayTxs[i];
+          break;
+        }
+      }
+
+      const lastPartnerErrorTx =
+        partnerErrors.length > 0 ? partnerErrors[partnerErrors.length - 1] : null;
+      const firstTimeoutTx = partnerErrors.find(isPartnerTimeout) ?? null;
+
+      let consecutiveSuccesses = 0;
+      for (let i = partnerTxs.length - 1; i >= 0; i--) {
+        if (partnerTxs[i].status === 'SUCCESS') {
+          consecutiveSuccesses += 1;
+        } else {
+          break;
+        }
+      }
+
+      const recentPartnerTxs = partnerTxs.slice(-RECENT_WINDOW_SIZE);
+      const recentTotal = recentPartnerTxs.length;
+      const recentBad = recentPartnerTxs.filter(isPartnerFailure).length;
+      const recentTimeouts = recentPartnerTxs.filter(isPartnerTimeout).length;
+      const recentErrorRate =
+        recentTotal > 0 ? Money.div(Money.mul(recentBad, 100), recentTotal) : Money.from('0');
+
+      const errorRatePercent = rate(partnerErrors.length, partnerTxs.length);
+      const isRecovering = live && partnerErrors.length > 0 && consecutiveSuccesses >= 1;
+      const activelyDegraded =
+        live &&
+        !isRecovering &&
+        ((recentTotal >= 3 && Money.gte(recentErrorRate, 15)) || recentTimeouts >= 3);
 
       let latencyP95Ms: number | null = null;
       if (live) {
         const h = hash(biller.billerCode);
-        latencyP95Ms = Math.round((degraded ? 1500 + (h % 600) : baseLatencyMs(biller.billerCode)) * jitter());
+        latencyP95Ms = Math.round(
+          (activelyDegraded ? 1500 + (h % 600) : baseLatencyMs(biller.billerCode)) * jitter()
+        );
       }
 
       let health: BillerHealth;
       if (biller.status === 'MAINTENANCE') health = 'MAINTENANCE';
       else if (biller.status === 'INACTIVE') health = 'INACTIVE';
-      else if (degraded) health = 'DEGRADED';
-      else if ((latencyP95Ms ?? 0) > LATENCY_THRESHOLD_MS || errorRate >= 5) health = 'WASPADA';
-      else health = 'NORMAL';
+      else if (activelyDegraded) health = 'DEGRADED';
+      else if (
+        isRecovering &&
+        (retryQueue > 0 || consecutiveSuccesses < RECOVERY_STABLE_STREAK)
+      ) {
+        health = 'WASPADA';
+      } else if (
+        (latencyP95Ms ?? 0) > LATENCY_THRESHOLD_MS ||
+        (!isRecovering && Money.gte(recentErrorRate, 5))
+      ) {
+        health = 'WASPADA';
+      } else {
+        health = 'NORMAL';
+      }
 
-      const settlement: Settlement = !live ? 'DITUNDA' : degraded ? 'TERTUNDA' : 'NORMAL';
+      const settlement: Settlement = !live
+        ? 'DITUNDA'
+        : activelyDegraded || retryQueue > 0
+          ? 'TERTUNDA'
+          : 'NORMAL';
 
       let successRatePercent: string | null = null;
       if (total > 0) successRatePercent = rate(a!.success, total);
       else if ((a?.weekTotal ?? 0) > 0) successRatePercent = rate(a!.weekSuccess, a!.weekTotal);
+
+      const incidentSince =
+        firstTimeoutTx && (activelyDegraded || (isRecovering && retryQueue > 0))
+          ? toIso(firstTimeoutTx.executedAt)
+          : null;
 
       return {
         biller,
@@ -350,12 +469,18 @@ export class DashboardService {
           todayFailed: a?.failed ?? 0,
           todayRetry: a?.retry ?? 0,
           successRatePercent,
-          errorRatePercent: Money.toFixed2(Money.from(errorRate.toFixed(2))),
+          errorRatePercent,
           latencyP95Ms,
           health,
           settlement,
-          retryQueue: queueCount.get(biller.billerId) ?? 0,
-          incidentSince: degraded && a?.firstTimeout ? a.firstTimeout.toISOString() : null,
+          retryQueue,
+          incidentSince,
+          lastTransactionStatus: lastTx?.status ?? null,
+          lastTransactionAt: toIso(lastTx?.executedAt),
+          lastSuccessAt: toIso(lastSuccessTx?.executedAt),
+          lastPartnerErrorAt: toIso(lastPartnerErrorTx?.executedAt),
+          consecutiveSuccesses,
+          isRecovering,
         },
       };
     });
