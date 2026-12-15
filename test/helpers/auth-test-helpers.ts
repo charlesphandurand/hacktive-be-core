@@ -416,6 +416,9 @@ function matchesWhere<T extends Record<string, unknown>>(row: T, where: Record<s
     if (expected === undefined) {
       return true;
     }
+    if ((expected as { type?: string } | null)?.type === 'isNull') {
+      return row[key] === null || row[key] === undefined;
+    }
     return row[key] === expected;
   });
 }

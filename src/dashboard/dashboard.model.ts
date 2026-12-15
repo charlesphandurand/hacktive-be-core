@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { analyticsDateSchema } from '../analytics/analytics.model';
 import { BillerCategory, BillerStatus } from '../billers/billers.model';
+import { TransactionStatus } from '../transactions/transactions.model';
 
 export const overviewQuerySchema = z.object({
   fromDate: analyticsDateSchema.optional(),
@@ -29,7 +30,7 @@ export interface OverviewDTO {
     feeBasedIncome: string;
   };
   /** One point per WIB day; spans at least 14 days so the chart always has a trend. */
-  trend: Array<{ date: string; success: number; failed: number }>;
+  trend: Array<{ date: string; success: number; failed: number; retry: number }>;
   categories: Array<{ category: BillerCategory; total: number }>;
   topBillers: Array<{
     billerId: number;
@@ -60,14 +61,21 @@ export interface BillerHealthDTO {
   todayRetry: number;
   /** Today's rate, or the last 7 days when nothing ran today. Null when no data. */
   successRatePercent: string | null;
+  /** Partner-side error rate today (excludes customer-side 422 BALANCE failures). */
   errorRatePercent: string;
   /** Simulated p95 of the partner endpoint; changes on every poll. Null when not live. */
   latencyP95Ms: number | null;
   health: BillerHealth;
   settlement: Settlement;
   retryQueue: number;
-  /** First timeout today, when the biller is degraded. */
+  /** First partner timeout today while actively degraded or recovering with queued retries. */
   incidentSince: string | null;
+  lastTransactionStatus: TransactionStatus | null;
+  lastTransactionAt: string | null;
+  lastSuccessAt: string | null;
+  lastPartnerErrorAt: string | null;
+  consecutiveSuccesses: number;
+  isRecovering: boolean;
 }
 
 export interface IncidentDTO {

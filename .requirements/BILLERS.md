@@ -49,7 +49,11 @@ Shared utilities used:
 | `REGEX_VALIDATOR` | `VARCHAR2(150)` | `NULL` | Regex pattern for `customerRefNumber` (e.g., `^[0-9]{11,12}$`) |
 | `ENDPOINT_URL` | `VARCHAR2(255)` | `NOT NULL` | Direct API base/action URL |
 | `LOGO_URL` | `VARCHAR2(255)` | `NULL` | Asset URL for UI |
-| `STATUS` | `VARCHAR2(15)` | `CHECK (IN ('ACTIVE', 'MAINTENANCE', 'INACTIVE'))` | Circuit breaker state |
+| `STATUS` | `VARCHAR2(15)` | `CHECK (IN ('ACTIVE', 'MAINTENANCE', 'INACTIVE'))` | Circuit-breaker state |
+| `MAINTENANCE_REASON` | `VARCHAR2(150)` | `NULL` | Short reason recorded while `STATUS = 'MAINTENANCE'` (cleared on reactivation) |
+| `MAINTENANCE_NOTE` | `VARCHAR2(500)` | `NULL` | Optional operational note while in `MAINTENANCE` |
+| `MAINTENANCE_AT` | `TIMESTAMP` | `NULL` | Timestamp when biller entered `MAINTENANCE` |
+| `REACTIVATE_AT` | `TIMESTAMP` | `NULL` | Optional scheduled reactivation timestamp (`* * * * *` cron flips back to `ACTIVE`) |
 | `CREATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ---
@@ -136,7 +140,7 @@ Shared utilities used:
 | `GET` | `/api/v1/admin/billers` | `ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN` | List all billers (including `MAINTENANCE` & `INACTIVE`) + `endpointUrl` |
 | `POST` | `/api/v1/admin/billers` | `ADMIN_BIZ`, `SUPER_ADMIN` | Register new Direct API biller partner (`FT-BIL-02`) |
 | `PUT` | `/api/v1/admin/billers/:billerId` | `ADMIN_BIZ`, `SUPER_ADMIN` | Update biller config, fees, regex, endpoint URL (`FT-BIL-02`) |
-| `PATCH` | `/api/v1/admin/billers/:billerId/status` | `ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN` | Toggle `ACTIVE` / `MAINTENANCE` / `INACTIVE` (`FT-BIL-03`) |
+| `PATCH` | `/api/v1/admin/billers/:billerId/status` | `ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN` | Toggle `ACTIVE` / `MAINTENANCE` / `INACTIVE` with optional maintenance `reason`, `note`, and scheduled `reactivateAt` (`FT-BIL-03`) |
 | `DELETE` | `/api/v1/admin/billers/:billerId` | `ADMIN_BIZ`, `SUPER_ADMIN` | Soft-deactivate (`STATUS = 'INACTIVE'`; preserves FK integrity with existing mandates/logs) |
 
 #### `POST /api/v1/admin/billers` Body (Zod)
@@ -160,6 +164,27 @@ const createBillerSchema = z.object({
 });
 ```
 
+#### `PATCH /api/v1/admin/billers/:billerId/status` Body (Zod)
+```ts
+const updateBillerStatusSchema = z
+  .object({
+    status: z.enum(['ACTIVE', 'MAINTENANCE', 'INACTIVE']),
+    reason: z.string().trim().min(3).max(150).optional(),
+    note: z.string().trim().max(500).optional(),
+    /** ISO datetime with offset; must be in the future and only allowed when status is MAINTENANCE. */
+    reactivateAt: z
+      .string()
+      .datetime({ offset: true })
+      .refine((v) => Date.parse(v) > Date.now(), 'reactivateAt must be in the future')
+      .optional(),
+  })
+  .refine((v) => v.status === 'MAINTENANCE' || v.reactivateAt === undefined, {
+    message: 'reactivateAt is only allowed when status is MAINTENANCE',
+    path: ['reactivateAt'],
+  });
+```
+- `AdminBillerDTO` includes `maintenanceReason`, `maintenanceNote`, `maintenanceAt`, and `reactivateAt` (all `string | null`, automatically cleared to `null` when status transitions out of `MAINTENANCE`). `CustomerBillerDTO` does not expose these internal ops fields.
+
 ---
 
 ## 5. Business Rules & Validation Logic
@@ -170,11 +195,12 @@ const createBillerSchema = z.object({
    - If `billingNature === 'DYNAMIC'`, normalize `fixedAmount` to `"0.00"`.
 3. **Fee Non-Negativity:** `bniFee` and `merchantFee` MUST satisfy `Money.isNonNegative(...)`.
 4. **Unique `billerCode`:** Handle `ORA-00001` or pre-check existence and return `409 BILLER_CODE_EXISTS`.
-5. **Maintenance Circuit Breaker (`FT-BIL-03`):**
+5. **Maintenance Circuit Breaker & Scheduled Reactivation (`FT-BIL-03`):**
    - Setting `status = 'MAINTENANCE'` immediately causes:
      - Customer catalog `GET /api/v1/billers` (default `status=ACTIVE`) to hide or mark biller unavailable for new mandates.
      - `POST /api/v1/subscriptions` to reject new mandate registration with `503 BILLER_IN_MAINTENANCE`.
      - `SchedulerService` Day-H debit runner to skip mandates for this biller (`WHERE b.status = 'ACTIVE'`).
+   - Ops can optionally supply `reason`, `note`, and a future `reactivateAt` timestamp. A per-minute cron job in `src/scheduler/scheduler.route.ts` calls `BillersService.reactivateDueBillers()` to flip due `MAINTENANCE` billers back to `ACTIVE` and clear all maintenance metadata automatically.
 6. **Soft Delete Only:** Never hard `DELETE FROM BILLERS` if referenced by `SUBSCRIPTION_MANDATES`; set `STATUS = 'INACTIVE'`.
 
 ---

@@ -12,6 +12,7 @@
 The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (WIB, UTC+7) using `node-cron`, and exposes protected Admin Operations endpoints so `ADMIN_OPS` can inspect job status or trigger batch runs manually during demos and operational recovery:
 1. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies, checks balance adequacy, and persists + dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`) so re-runs never send duplicate alerts.
 2. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
+3. **Every Minute (`* * * * *`) — Scheduled Biller Reactivation (`FT-BIL-03`):** Calls `BillersService.reactivateDueBillers()` in `Asia/Jakarta` to automatically flip `MAINTENANCE` billers back to `ACTIVE` (and clear `maintenance_reason`, `maintenance_note`, `maintenance_at`, `reactivate_at`) once `BILLERS.reactivate_at <= NOW()`.
 
 ---
 
@@ -115,6 +116,7 @@ Base Prefix: `/api/v1/admin/scheduler` (All routes require `authenticate` + `req
 | :--- | :--- | :--- | :--- |
 | Flexible H-X Reminders | `0 5 * * *` | 05:00 WIB | `schedulerService.runReminderBatch()` |
 | Day-H Auto-Debit Runner | `15 5 * * *` | 05:15 WIB | `schedulerService.runDailyDebitBatch()` |
+| Scheduled Biller Reactivation | `* * * * *` | Every minute (WIB) | `billersService.reactivateDueBillers()` |
 
 ### 5.2 Month-End `billing_cycle_day` Clamping (29 / 30 / 31)
 A customer whose `billing_cycle_day` is `31` must still be notified and debited in February (28/29 days) or April (30 days).
