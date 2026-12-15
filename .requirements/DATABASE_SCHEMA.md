@@ -106,6 +106,10 @@ erDiagram
         VARCHAR2 endpoint_url
         VARCHAR2 logo_url
         VARCHAR2 status
+        VARCHAR2 maintenance_reason
+        VARCHAR2 maintenance_note
+        TIMESTAMP maintenance_at
+        TIMESTAMP reactivate_at
         TIMESTAMP created_at
     }
 
@@ -273,6 +277,10 @@ Dynamic partner catalog managed via the Web Admin Portal without backend redeplo
 | `ENDPOINT_URL` | `VARCHAR2(255)` | `NOT NULL` | Direct REST API endpoint for inquiry/charge |
 | `LOGO_URL` | `VARCHAR2(255)` | `NULL` | Partner icon URL for Mobile/Web UI |
 | `STATUS` | `VARCHAR2(15)` | `NOT NULL`, `DEFAULT 'ACTIVE'`, `CHECK (status IN ('ACTIVE', 'MAINTENANCE', 'INACTIVE'))` | Circuit-breaker & lifecycle state |
+| `MAINTENANCE_REASON` | `VARCHAR2(150)` | `NULL` | Reason recorded while `STATUS = 'MAINTENANCE'` (added in `1733400000000-BillerMaintenanceSchedule`) |
+| `MAINTENANCE_NOTE` | `VARCHAR2(500)` | `NULL` | Optional operational note while in `MAINTENANCE` |
+| `MAINTENANCE_AT` | `TIMESTAMP` | `NULL` | Timestamp when biller entered `MAINTENANCE` |
+| `REACTIVATE_AT` | `TIMESTAMP` | `NULL` | Optional scheduled reactivation timestamp (`* * * * *` cron flips back to `ACTIVE`) |
 | `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ### 3.7 `SUBSCRIPTION_MANDATES` (Authorized Auto-Debit Mandates)
@@ -498,9 +506,13 @@ CREATE TABLE BILLERS (
     merchant_fee     NUMBER(8, 2) DEFAULT 0.00 NOT NULL,
     regex_validator  VARCHAR2(150),
     endpoint_url     VARCHAR2(255) NOT NULL,
-    logo_url         VARCHAR2(255),
-    status           VARCHAR2(15) DEFAULT 'ACTIVE' NOT NULL,
-    created_at       TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
+    logo_url           VARCHAR2(255),
+    status             VARCHAR2(15) DEFAULT 'ACTIVE' NOT NULL,
+    maintenance_reason VARCHAR2(150),
+    maintenance_note   VARCHAR2(500),
+    maintenance_at     TIMESTAMP,
+    reactivate_at      TIMESTAMP,
+    created_at         TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT chk_billers_category CHECK (category IN ('STREAMING', 'UTILITIES', 'SAAS', 'TELCO')),
     CONSTRAINT chk_billers_nature CHECK (billing_nature IN ('FIXED', 'DYNAMIC')),
     CONSTRAINT chk_billers_status CHECK (status IN ('ACTIVE', 'MAINTENANCE', 'INACTIVE'))

@@ -93,7 +93,8 @@ Dependencies:
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/admin/transactions/batches/today` | Real-time Batch Monitoring SLA & status counts for today (`Asia/Jakarta`) (`FT-OPS-01`) |
-| `GET` | `/api/v1/admin/transactions/retry-queue` | List transactions in `RETRY_QUEUE` (and optionally filterable `FAILED`) (`FT-OPS-02`) |
+| `GET` | `/api/v1/admin/transactions/retry-queue` | List transactions in `RETRY_QUEUE` (or `?status=FAILED`) with optional filters `reason` (`TIMEOUT` \| `BALANCE` \| `REFERENCE` \| `OTHER`), `billerId`, and `search` (`FT-OPS-02`) |
+| `GET` | `/api/v1/admin/transactions/retry-queue/summary` | Aggregate `RETRY_QUEUE` counts by failure group (`TIMEOUT`, `BALANCE`, `REFERENCE`, `OTHER`), per biller, and `topTimeout` incident banner (`FT-OPS-02`) |
 | `POST` | `/api/v1/admin/transactions/retry-queue` | Trigger batch execution of eligible `RETRY_QUEUE` items (`FT-OPS-02`) |
 | `POST` | `/api/v1/admin/transactions/:transactionId/retry` | Manually retry a single `RETRY_QUEUE` or `FAILED` transaction (`FT-OPS-02`) |
 | `GET` | `/api/v1/admin/transactions/audit` | Search customer mandate biometric proof & transaction audit trail by `cif` or `accountNumber` (`FT-OPS-03`) |
@@ -116,6 +117,27 @@ Dependencies:
     "totalVolumeSettled": "45250000.00",
     "totalBniFeeCollected": "494000.00",
     "recentLogs": []
+  }
+}
+```
+
+#### `GET /api/v1/admin/transactions/retry-queue/summary` Response (`200 OK`)
+- Failure groups are derived from `responseCode`: `TIMEOUT` (`504`, `503`), `BALANCE` (`422`), `REFERENCE` (`400`, `404`), and `OTHER` (everything else).
+- Each item returned by `GET /api/v1/admin/transactions/retry-queue` also includes `customerName` and `failureGroup`.
+```json
+{
+  "success": true,
+  "message": "Retry queue summary retrieved",
+  "data": {
+    "total": 12,
+    "byGroup": { "TIMEOUT": 8, "BALANCE": 2, "REFERENCE": 1, "OTHER": 1 },
+    "billers": [{ "billerId": 3, "billerName": "PLN Pascabayar", "count": 8 }],
+    "topTimeout": {
+      "billerId": 3,
+      "billerName": "PLN Pascabayar",
+      "count": 8,
+      "since": "2026-12-11T05:15:00.000Z"
+    }
   }
 }
 ```

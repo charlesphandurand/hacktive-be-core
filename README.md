@@ -30,7 +30,7 @@
 | **ORM & Database** | TypeORM 0.3 + `oracledb` 6.x (**Thin Mode**) | Targets **Oracle Database Free `23.26.4.0-lite`** (`synchronize: false`; no Instant Client needed) |
 | **Strict Money Safety** | `decimal.js` (wrapped in `lib/money.ts`) | Native JS `number` math is forbidden for balances, fees, bills, thresholds, or FBI totals |
 | **Auth & Cryptography** | `jsonwebtoken`, `bcryptjs`, Node `crypto` | 15m Access JWT, 7d Customer / 1d Admin Refresh Tokens, SHA-256 token hashes, RSA-2048/ECDSA-P256 biometrics |
-| **Scheduler & HTTP** | `node-cron` (`Asia/Jakarta`), `axios` | Daily WIB jobs (05:00, 05:15) + Direct REST API adapter |
+| **Scheduler & HTTP** | `node-cron` (`Asia/Jakarta`), `axios` | Daily WIB jobs (05:00, 05:15), per-minute biller reactivation cron & Direct REST API adapter |
 | **Testing & API Docs** | Jest, `ts-jest`, Supertest, Postman v2.1 | Deterministic unit/integration suites + synced Postman collection |
 
 ### Core Safety Guarantees
@@ -68,7 +68,7 @@ core-be/
 │   ├── app.ts                    # Express app factory (exported without .listen() for Supertest)
 │   ├── server.ts                 # HTTP server, DB init, and node-cron bootstrap
 │   ├── routes.ts                 # Root /api/v1 router
-│   └── <feature>/                # auth, accounts, billers, subscriptions, notifications, transactions, scheduler, analytics
+│   └── <feature>/                # auth, admin-users, accounts, billers, subscriptions, notifications, transactions, scheduler, analytics, dashboard
 │       ├── <feature>.route.ts
 │       ├── <feature>.controller.ts
 │       ├── <feature>.service.ts
@@ -164,7 +164,11 @@ core-be/
 | `npm run test:cov` | `jest --coverage --passWithNoTests` | Run tests with coverage reporting |
 | `npm run db:init` | `ts-node db/init-user.ts` | Idempotently create/sync `ORACLE_USER` in `FREEPDB1` from `.env` |
 | `npm run db:migration` | `typeorm-ts-node-commonjs migration:run -d db/data-source.ts` | Run TypeORM database migrations |
+| `npm run db:init` | `ts-node db/init-user.ts` | Create/sync Oracle application schema user (`SUBSYNC`) in `FREEPDB1` |
+| `npm run db:migration` | `typeorm-ts-node-commonjs migration:run -d db/data-source.ts` | Run pending TypeORM Oracle schema migrations |
 | `npm run db:seed` | `ts-node db/seeds/seed.ts` | Run idempotent development seed script |
+| `npm run db:setup` | `npm run db:init && npm run db:migration && npm run db:seed` | Full database bootstrap (user init + migrations + seed) |
+| `npm run db:seed:bulk` | `ts-node db/seeds/seed-bulk.ts` | Populate bulk demo dataset (50 billers & 50 customers) |
 | `npm run db:setup` | `npm run db:init && npm run db:migration && npm run db:seed` | Full DB bootstrap (user + migrations + seed) |
 
 ---
@@ -177,7 +181,7 @@ The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false
 3. `USER_BIOMETRICS` — Device asymmetric public keys (RSA-2048 / ECDSA-P256)
 4. `REFRESH_TOKENS` — JWT session hashes & revocations with `chk_rt_owner` Exclusive Arc
 5. `ACCOUNTS` — Operational BNI savings accounts (`CHECK (balance >= 0)`)
-6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, circuit breaker `status`)
+6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, circuit breaker `status` + maintenance reason/schedule metadata)
 7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates & billing cycle schedule
 8. `NOTIFICATION_PREFERENCES` — 1:1 customer subscription early-warning (`days_before` 0–14) & anomaly alert toggles
 9. `NOTIFICATIONS` — General-purpose customer & admin notification inbox/delivery log with `chk_ntf_owner` Exclusive Arc & optional `dedup_key`
@@ -235,9 +239,11 @@ All detailed implementation rules, SQL schemas, endpoint contracts, and Jest + S
 - [wondr-subsync-erd.drawio](https://drive.google.com/file/d/1ZvkSrG5_bsY-cVXH64h9DO8sbt3D8j1H/view?usp=drivesdk) — Visual 11-table Oracle 23ai ERD diagram (draw.io)
 - [AUTH.md](.requirements/AUTH.md) — `MOD-01`: Customer/Admin Auth, Refresh Rotation, RBAC & Biometric Challenge-Response
 - [ACCOUNTS.md](.requirements/ACCOUNTS.md) — `MOD-02`: Account Inquiry, Balance Adequacy & Pessimistic-Locked Atomic Debit
-- [BILLERS.md](.requirements/BILLERS.md) — `MOD-03`: Biller Catalog, Direct API Inquiry, Admin CRUD & Maintenance Circuit Breaker
+- [BILLERS.md](.requirements/BILLERS.md) — `MOD-03`: Biller Catalog, Direct API Inquiry, Admin CRUD, Maintenance Reason & Scheduled Auto-Reactivation
 - [SUBSCRIPTIONS.md](.requirements/SUBSCRIPTIONS.md) — `MOD-04`: One-Time Biometric Mandate Hub, Calendar View & Pause/Resume/Cancel
 - [NOTIFICATIONS.md](.requirements/NOTIFICATIONS.md) — `MOD-05`: General Customer & Admin Notification Inbox, Expo Push Tokens (Android & iOS), Flexible H-X / Silent Subscription Preferences & >20% Price Hike Alerts
-- [TRANSACTIONS.md](.requirements/TRANSACTIONS.md) — `MOD-07`: Direct Debit Engine, Idempotency, E-Receipts, Batch Monitor, Retry Queue & Audit
-- [SCHEDULER.md](.requirements/SCHEDULER.md) — `MOD-06`: Daily WIB Cron Jobs (05:00 / 05:15) & Admin Manual Triggers
+- [TRANSACTIONS.md](.requirements/TRANSACTIONS.md) — `MOD-07`: Direct Debit Engine, Idempotency, E-Receipts, Batch Monitor, Retry Queue Filtering/Summary & Audit
+- [SCHEDULER.md](.requirements/SCHEDULER.md) — `MOD-06`: Daily WIB Cron Jobs (05:00 / 05:15), Per-Minute Biller Reactivation Cron & Admin Manual Triggers
 - [ANALYTICS.md](.requirements/ANALYTICS.md) — `MOD-08`: Executive Fee-Based Income (FBI), Biller Rankings, KPIs & CSV Export
+- [ADMIN_USERS.md](.requirements/ADMIN_USERS.md) — `MOD-09`: Admin Self-Profile, Password Change & `SUPER_ADMIN` Portal Staff Management
+- [DASHBOARD.md](.requirements/DASHBOARD.md) — `MOD-10`: Shared Admin Operational Overview, Biller Health Monitor & Incident Drill-Down

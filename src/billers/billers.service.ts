@@ -7,6 +7,7 @@ import {
   NotFoundError,
   ServiceUnavailableError,
 } from '../../lib/errors';
+import { logger } from '../../lib/logger';
 import { Money } from '../../lib/money';
 import { PaginationMeta } from '../../lib/response';
 import {
@@ -423,6 +424,8 @@ export class BillersService {
       .andWhere('b.reactivateAt IS NOT NULL')
       .andWhere('b.reactivateAt <= :now', { now })
       .getMany();
+
+    logger.info(`Due biller ${due.map((item)=>item.billerCode).join(",")}`)
 
     for (const biller of due) {
       biller.status = 'ACTIVE';
