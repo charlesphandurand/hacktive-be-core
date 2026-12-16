@@ -38,6 +38,7 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
     "message": "Subscription mandate registered with biometric consent",
     "data": {
       "mandateId": 4,
+      "mandateNumber": "MDT-20261202-0004",
       "accountId": 1,
       "billerId": 1,
       "billerCode": "SPOTIFY_PREM",
@@ -51,11 +52,12 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
       "lastDetectedAmount": "54990.00",
       "bniFee": "1500.00",
       "estimatedTotal": "56490.00",
+      "priceHike": null,
       "createdAt": "2026-12-02T02:15:00.000Z"
     }
   }
   ```
-  > Note: For `DYNAMIC` billers, `lastDetectedAmount` starts at `"0.00"` until the first Day-H debit succeeds.
+  > Note: For `DYNAMIC` billers, `registerMandate` invokes an initial Direct API inquiry to populate `lastDetectedAmount` (default `"0.00"` only if inquiry fails). It also auto-cancels any matching `ACTIVE` manual reminder.
 
 ---
 
@@ -70,9 +72,9 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
 ### 1.3 `GET /api/v1/subscriptions/calendar` — Monthly Commitment Calendar
 - **Query Params:** `month?: 'YYYY-MM'` (optional; defaults to current `Asia/Jakarta` month).
 - **Behavior:**
-  - Returns **only `ACTIVE` mandates** (excludes `PAUSED` and `TERMINATED` — `TC-MND-31`).
+  - Includes **`ACTIVE` and `PAUSED`** mandates (excludes `TERMINATED`), deriving `paymentStatus` (`PAID`, `UPCOMING`, `FAILED`, `RETRY_QUEUE`, `PAUSED`) and `transactionId` from `TRANSACTION_LOGS` in the target WIB month.
   - Clamps `billingCycleDay` to the last day of the month (e.g. `31` → `2026-02-28`, `2028-02-29` in leap years, `2026-04-30`).
-  - Items are sorted by `effectiveDueDate ASC`, then `mandateId ASC`.
+  - Returns monthly summary (`totalPaid`, `totalUpcoming`, integer `paidPercent` 0–100, `previousMonthTotal`, `deltaFromPreviousMonth`) and primary `fundingSummary` (`accountNumber`, `accountType`, `balance`, `isSufficient`, `shortfall`).
 - **Response (`200 OK`):**
   ```json
   {
@@ -84,6 +86,19 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
       "totalEstimatedCommitment": "240990.00",
       "totalEstimatedFees": "3500.00",
       "totalEstimatedWithFees": "244490.00",
+      "totalPaid": "56490.00",
+      "totalUpcoming": "188000.00",
+      "paidPercent": 23,
+      "previousMonthTotal": "56490.00",
+      "deltaFromPreviousMonth": "188000.00",
+      "fundingSummary": {
+        "accountId": 1,
+        "accountNumber": "0987654321",
+        "accountType": "BNI TAPLUS MUDA",
+        "balance": "8500000.00",
+        "isSufficient": true,
+        "shortfall": "0.00"
+      },
       "activeCount": 2,
       "items": [
         {
@@ -98,7 +113,10 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
           "estimatedAmount": "54990.00",
           "bniFee": "1500.00",
           "estimatedTotal": "56490.00",
-          "status": "ACTIVE"
+          "status": "ACTIVE",
+          "paymentStatus": "PAID",
+          "transactionId": 101,
+          "priceHike": null
         }
       ]
     }
@@ -108,8 +126,15 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
 ---
 
 ### 1.4 `GET /api/v1/subscriptions/:mandateId` — Mandate Detail
-- Returns `MandateDTO` **plus** embedded `account`, `biller`, and `recentTransactions` (up to the 10 most recent `TRANSACTION_LOGS`, newest first).
-- **Errors:** `404 MANDATE_NOT_FOUND` (missing or owned by another customer).
+- Returns `MandateDTO` **plus** embedded `account`, `biller`, `recentTransactions` (up to 10 most recent with `referenceNumber` & `failureCode`), and `amountHistory` (6-month `SUCCESS` principal history, `YYYY-MM` ascending).
+
+### 1.6 `POST /api/v1/subscriptions/:mandateId/price-hike/acknowledge` — Acknowledge Price Hike (`BE-06`)
+- Customer confirms price hike ("Tetap Lanjutkan", no body); promotes `priceHikeAmount` to `lastDetectedAmount` and clears `priceHike` (`409 PRICE_HIKE_NOT_ACTIVE` if none).
+
+### 1.7 Manual Reminders (`BE-13`)
+- `POST /api/v1/subscriptions/manual-reminders` `{ billerId, customerRefNumber, dueDay }` → `201` (permits `MAINTENANCE` billers; `409 MANDATE_ALREADY_EXISTS` / `409 MANUAL_REMINDER_ALREADY_EXISTS`).
+- `GET /api/v1/subscriptions/manual-reminders` → `200` (`ACTIVE` list ordered by `dueDay ASC`).
+- `DELETE /api/v1/subscriptions/manual-reminders/:reminderId` → `200` (soft delete returning `status: 'CANCELLED'`).
 
 ---
 

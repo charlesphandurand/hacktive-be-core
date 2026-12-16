@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import { sha256 } from '../../lib/crypto';
+import { getCurrentWibYearMonth, shiftYearMonth } from '../../lib/formatters';
 import { Money } from '../../lib/money';
 import { logger } from '../../lib/logger';
 import { closeDatabase, initializeDatabase } from '../data-source';
@@ -18,6 +20,19 @@ import {
 
 function daysAgo(days: number): Date {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
+function hoursAgo(hours: number): Date {
+  return new Date(Date.now() - hours * 60 * 60 * 1000);
+}
+
+function wibDueTimestamp(yearMonth: string, billingDay: number): Date {
+  const [yearStr, monthStr] = yearMonth.split('-');
+  const year = Number(yearStr);
+  const monthNum = Number(monthStr);
+  const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
+  const clampedDay = Math.min(billingDay, lastDay);
+  return new Date(`${yearStr}-${monthStr}-${String(clampedDay).padStart(2, '0')}T05:15:00.000+07:00`);
 }
 
 function daysFromNow(days: number): Date {
@@ -174,6 +189,20 @@ export async function runSeed(): Promise<void> {
       );
     }
 
+    let dimasAcc2 = await accountRepo.findOne({ where: { accountNumber: '0987650012' } });
+    if (!dimasAcc2) {
+      dimasAcc2 = await accountRepo.save(
+        accountRepo.create({
+          userId: dimas.userId,
+          accountNumber: '0987650012',
+          accountType: 'BNI TAPLUS',
+          balance: Money.from('4200000.00'),
+          currency: 'IDR',
+          status: 'ACTIVE',
+        })
+      );
+    }
+
     let ratnaAcc = await accountRepo.findOne({ where: { accountNumber: '0123456789' } });
     if (!ratnaAcc) {
       ratnaAcc = await accountRepo.save(
@@ -188,7 +217,7 @@ export async function runSeed(): Promise<void> {
       );
     }
 
-    // 6. Seed Billers (with fixed valid PLN & Indihome regexes)
+    // 6. Seed Billers (with fixed valid PLN & Indihome regexes + SEED.md demo billers)
     const billerSeeds = [
       {
         billerCode: 'SPOTIFY_PREM',
@@ -200,6 +229,8 @@ export async function runSeed(): Promise<void> {
         merchantFee: Money.from('0.00'),
         regexValidator: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
         endpointUrl: 'https://api.partner.mock/v1/spotify/charge',
+        defaultBillingDay: 25,
+        status: 'ACTIVE' as const,
       },
       {
         billerCode: 'NETFLIX_STD',
@@ -211,6 +242,8 @@ export async function runSeed(): Promise<void> {
         merchantFee: Money.from('0.00'),
         regexValidator: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
         endpointUrl: 'https://api.partner.mock/v1/netflix/charge',
+        defaultBillingDay: 28,
+        status: 'ACTIVE' as const,
       },
       {
         billerCode: 'PLN_POST',
@@ -222,6 +255,8 @@ export async function runSeed(): Promise<void> {
         merchantFee: Money.from('1000.00'),
         regexValidator: '^[0-9]{11,12}$',
         endpointUrl: 'https://api.partner.mock/v1/pln/inquiry',
+        defaultBillingDay: null,
+        status: 'ACTIVE' as const,
       },
       {
         billerCode: 'TELKOM_INDI',
@@ -233,6 +268,36 @@ export async function runSeed(): Promise<void> {
         merchantFee: Money.from('1500.00'),
         regexValidator: '^[0-9]{12}$',
         endpointUrl: 'https://api.partner.mock/v1/indihome/inquiry',
+        defaultBillingDay: null,
+        status: 'ACTIVE' as const,
+      },
+      {
+        billerCode: 'YOUTUBE_PREM',
+        displayName: 'YouTube Premium',
+        category: 'STREAMING' as const,
+        billingNature: 'FIXED' as const,
+        fixedAmount: Money.from('71000.00'),
+        bniFee: Money.from('1500.00'),
+        merchantFee: Money.from('0.00'),
+        regexValidator: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        endpointUrl: 'https://api.partner.mock/v1/youtube/charge',
+        defaultBillingDay: 12,
+        status: 'ACTIVE' as const,
+      },
+      {
+        billerCode: 'VIDIO_PLAT',
+        displayName: 'Vidio Platinum',
+        category: 'STREAMING' as const,
+        billingNature: 'FIXED' as const,
+        fixedAmount: Money.from('39000.00'),
+        bniFee: Money.from('1500.00'),
+        merchantFee: Money.from('0.00'),
+        regexValidator: '^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$',
+        endpointUrl: 'https://api.partner.mock/v1/vidio/charge',
+        defaultBillingDay: 5,
+        status: 'MAINTENANCE' as const,
+        maintenanceReason: 'Scheduled Partner Maintenance',
+        maintenanceAt: new Date(),
       },
     ];
 
@@ -240,7 +305,10 @@ export async function runSeed(): Promise<void> {
     for (const seed of billerSeeds) {
       let existing = await billerRepo.findOne({ where: { billerCode: seed.billerCode } });
       if (!existing) {
-        existing = await billerRepo.save(billerRepo.create({ ...seed, status: 'ACTIVE' }));
+        existing = await billerRepo.save(billerRepo.create(seed));
+      } else if (existing.defaultBillingDay == null && seed.defaultBillingDay != null) {
+        existing.defaultBillingDay = seed.defaultBillingDay;
+        existing = await billerRepo.save(existing);
       }
       billerMap.set(seed.billerCode, existing);
     }
@@ -248,6 +316,8 @@ export async function runSeed(): Promise<void> {
     const spotify = billerMap.get('SPOTIFY_PREM')!;
     const netflix = billerMap.get('NETFLIX_STD')!;
     const pln = billerMap.get('PLN_POST')!;
+    const telkom = billerMap.get('TELKOM_INDI')!;
+    const youtube = billerMap.get('YOUTUBE_PREM')!;
 
     // 7. Seed Notification Preferences (1:1 per customer)
     if (!(await notifPrefRepo.findOne({ where: { userId: dimas.userId } }))) {
@@ -377,6 +447,102 @@ export async function runSeed(): Promise<void> {
       );
     }
 
+    // Additional demo mandates (Dimas total = 5 > 4 per user request; Ratna +1 PAUSED)
+    let mYoutube = await mandateRepo.findOne({
+      where: {
+        userId: dimas.userId,
+        billerId: youtube.billerId,
+        customerRefNumber: 'dimas.aditya@gmail.com',
+      },
+    });
+    if (!mYoutube) {
+      mYoutube = await mandateRepo.save(
+        mandateRepo.create({
+          userId: dimas.userId,
+          accountId: dimasAcc.accountId,
+          billerId: youtube.billerId,
+          customerRefNumber: 'dimas.aditya@gmail.com',
+          billingCycleDay: 12,
+          biometricToken: sha256('seed-bio-dimas-youtube'),
+          isBiometricVerified: true,
+          status: 'ACTIVE',
+          lastDetectedAmount: Money.from('59000.00'),
+          priceHikeAmount: Money.from('71000.00'),
+          priceHikeDetectedAt: hoursAgo(3),
+          priceHikeAckAt: null,
+        })
+      );
+    }
+
+    let mDimasIndi = await mandateRepo.findOne({
+      where: {
+        userId: dimas.userId,
+        billerId: telkom.billerId,
+        customerRefNumber: '112233445599',
+      },
+    });
+    if (!mDimasIndi) {
+      mDimasIndi = await mandateRepo.save(
+        mandateRepo.create({
+          userId: dimas.userId,
+          accountId: dimasAcc2.accountId,
+          billerId: telkom.billerId,
+          customerRefNumber: '112233445599',
+          billingCycleDay: 15,
+          biometricToken: sha256('seed-bio-dimas-indihome'),
+          isBiometricVerified: true,
+          status: 'PAUSED',
+          lastDetectedAmount: Money.from('425000.00'),
+        })
+      );
+    }
+
+    let mDimasPln = await mandateRepo.findOne({
+      where: {
+        userId: dimas.userId,
+        billerId: pln.billerId,
+        customerRefNumber: '512345678990',
+      },
+    });
+    if (!mDimasPln) {
+      mDimasPln = await mandateRepo.save(
+        mandateRepo.create({
+          userId: dimas.userId,
+          accountId: dimasAcc.accountId,
+          billerId: pln.billerId,
+          customerRefNumber: '512345678990',
+          billingCycleDay: 20,
+          biometricToken: sha256('seed-bio-dimas-pln'),
+          isBiometricVerified: true,
+          status: 'ACTIVE',
+          lastDetectedAmount: Money.from('650000.00'),
+        })
+      );
+    }
+
+    let mRatnaIndi = await mandateRepo.findOne({
+      where: {
+        userId: ratna.userId,
+        billerId: telkom.billerId,
+        customerRefNumber: '112233445566',
+      },
+    });
+    if (!mRatnaIndi) {
+      mRatnaIndi = await mandateRepo.save(
+        mandateRepo.create({
+          userId: ratna.userId,
+          accountId: ratnaAcc.accountId,
+          billerId: telkom.billerId,
+          customerRefNumber: '112233445566',
+          billingCycleDay: 15,
+          biometricToken: sha256('seed-bio-ratna-indihome'),
+          isBiometricVerified: true,
+          status: 'PAUSED',
+          lastDetectedAmount: Money.from('425000.00'),
+        })
+      );
+    }
+
     // 9. Seed Sample Transaction Logs
     if (!(await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m1-2026-11' } }))) {
       await txRepo.save(
@@ -388,6 +554,7 @@ export async function runSeed(): Promise<void> {
           status: 'SUCCESS',
           responseCode: '200',
           failureReason: null,
+          failureCode: null,
           retryCount: 0,
           idempotencyKey: 'seed-subsync-m1-2026-11',
           executedAt: daysAgo(7),
@@ -406,9 +573,74 @@ export async function runSeed(): Promise<void> {
           status: 'RETRY_QUEUE',
           responseCode: '504',
           failureReason: 'Partner Direct API Gateway Timeout',
+          failureCode: 'PARTNER_TIMEOUT',
           retryCount: 1,
           idempotencyKey: 'seed-subsync-m3-2026-11',
           executedAt: daysAgo(1),
+        })
+      );
+    } else if (!plnRetryTx.failureCode) {
+      plnRetryTx.failureCode = 'PARTNER_TIMEOUT';
+      plnRetryTx = await txRepo.save(plnRetryTx);
+    }
+
+    // Relative 6-month history & current-month failed transaction (SEED.md §4)
+    const currentMonthWib = getCurrentWibYearMonth();
+    const saveHistoricalSuccess = async (
+      mandate: SubscriptionMandateEntity,
+      monthOffset: number,
+      amountStr: string,
+      feeStr: string,
+      billingDay: number
+    ) => {
+      const ym = shiftYearMonth(currentMonthWib, monthOffset);
+      const key = `seed-hist-m${mandate.mandateId}-${ym}`;
+      if (!(await txRepo.findOne({ where: { idempotencyKey: key } }))) {
+        await txRepo.save(
+          txRepo.create({
+            mandateId: mandate.mandateId,
+            amount: Money.from(amountStr),
+            feeAmount: Money.from(feeStr),
+            totalDebited: Money.add(amountStr, feeStr),
+            status: 'SUCCESS',
+            responseCode: '200',
+            failureReason: null,
+            failureCode: null,
+            retryCount: 0,
+            idempotencyKey: key,
+            executedAt: wibDueTimestamp(ym, billingDay),
+          })
+        );
+      }
+    };
+
+    for (let i = 6; i >= 1; i -= 1) {
+      await saveHistoricalSuccess(mSpotify, -i, '54990.00', '1500.00', mSpotify.billingCycleDay);
+      await saveHistoricalSuccess(mNetflix, -i, '186000.00', '2000.00', mNetflix.billingCycleDay);
+      const plnHistAmount = `${1782000 + 11350 * (6 - i)}.00`;
+      await saveHistoricalSuccess(mPln, -i, plnHistAmount, '2500.00', mPln.billingCycleDay);
+    }
+
+    for (let i = 3; i >= 1; i -= 1) {
+      await saveHistoricalSuccess(mYoutube, -i, '59000.00', '1500.00', mYoutube.billingCycleDay);
+    }
+
+    const failedNetflixKey = `seed-failed-m${mNetflix.mandateId}-${currentMonthWib}`;
+    let failedNetflixTx = await txRepo.findOne({ where: { idempotencyKey: failedNetflixKey } });
+    if (!failedNetflixTx) {
+      failedNetflixTx = await txRepo.save(
+        txRepo.create({
+          mandateId: mNetflix.mandateId,
+          amount: Money.from('186000.00'),
+          feeAmount: Money.from('2000.00'),
+          totalDebited: Money.add('186000.00', '2000.00'),
+          status: 'FAILED',
+          responseCode: '422',
+          failureReason: 'Account balance is insufficient for this debit',
+          failureCode: 'INSUFFICIENT_BALANCE',
+          retryCount: 0,
+          idempotencyKey: failedNetflixKey,
+          executedAt: daysAgo(2),
         })
       );
     }
@@ -463,6 +695,157 @@ export async function runSeed(): Promise<void> {
           dedupKey: 'seed-ntf-admin-tx2-2026-11',
         })
       );
+    }
+
+    // Demo Indonesian notifications (SEED.md §5)
+    const lastMonthWib = shiftYearMonth(currentMonthWib, -1);
+    const spotifyLastMonthTx = await txRepo.findOne({
+      where: { idempotencyKey: `seed-hist-m${mSpotify.mandateId}-${lastMonthWib}` },
+    });
+
+    const demoNotifications = [
+      {
+        userId: dimas.userId,
+        category: 'SUBSCRIPTION' as const,
+        eventType: 'MANDATE_REMINDER',
+        title: 'Pengingat debet: Netflix Standard',
+        body: 'Netflix Standard (Rp186.000) akan didebet tanggal 28. Saldo kamu mencukupi.',
+        referenceType: 'MANDATE',
+        referenceId: String(mNetflix.mandateId),
+        metadataJson: JSON.stringify({
+          flags: { priceHikeDetected: false, balanceSufficient: true },
+          estimatedAmount: '186000.00',
+          bniFee: '2000.00',
+          totalEstimated: '188000.00',
+          daysBefore: 3,
+          actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        }),
+        isRead: false,
+        readAt: null,
+        createdAt: hoursAgo(5),
+        dedupKey: 'seed-ntf-dimas-reminder-netflix',
+      },
+      {
+        userId: dimas.userId,
+        category: 'TRANSACTION' as const,
+        eventType: 'DEBIT_SUCCESS',
+        title: 'Debet berhasil: Spotify Premium',
+        body: 'Spotify Premium Rp56.490 (termasuk biaya admin Rp1.500) berhasil didebet dari rekening BNI Taplus Muda •••4321.',
+        referenceType: 'TRANSACTION',
+        referenceId: String(spotifyLastMonthTx?.transactionId ?? mSpotify.mandateId),
+        metadataJson: JSON.stringify({
+          transactionId: spotifyLastMonthTx?.transactionId ?? null,
+          mandateId: mSpotify.mandateId,
+          billerCode: 'SPOTIFY_PREM',
+          totalDebited: '56490.00',
+          status: 'SUCCESS',
+          responseCode: '200',
+          failureCode: null,
+        }),
+        isRead: true,
+        readAt: daysAgo(7),
+        createdAt: daysAgo(7),
+        dedupKey: 'seed-ntf-dimas-success-spotify',
+      },
+      {
+        userId: dimas.userId,
+        category: 'SUBSCRIPTION' as const,
+        eventType: 'PRICE_HIKE_ALERT',
+        title: 'Lonjakan tagihan: YouTube Premium',
+        body: 'Tarif YouTube Premium naik 20,34% (Rp59.000 → Rp71.000). Cek rincian sebelum tanggal 12.',
+        referenceType: 'MANDATE',
+        referenceId: String(mYoutube.mandateId),
+        metadataJson: JSON.stringify({
+          flags: { priceHikeDetected: true, balanceSufficient: true },
+          estimatedAmount: '71000.00',
+          bniFee: '1500.00',
+          totalEstimated: '72500.00',
+          daysBefore: 3,
+          actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        }),
+        isRead: false,
+        readAt: null,
+        createdAt: hoursAgo(3),
+        dedupKey: 'seed-ntf-dimas-hike-youtube',
+      },
+      {
+        userId: dimas.userId,
+        category: 'TRANSACTION' as const,
+        eventType: 'DEBIT_FAILED',
+        title: 'Debet gagal: Netflix Standard',
+        body: 'Saldo rekening tidak mencukupi sehingga debet dibatalkan.',
+        referenceType: 'TRANSACTION',
+        referenceId: String(failedNetflixTx.transactionId),
+        metadataJson: JSON.stringify({
+          transactionId: failedNetflixTx.transactionId,
+          mandateId: mNetflix.mandateId,
+          billerCode: 'NETFLIX_STD',
+          totalDebited: '188000.00',
+          status: 'FAILED',
+          responseCode: '422',
+          failureCode: 'INSUFFICIENT_BALANCE',
+        }),
+        isRead: false,
+        readAt: null,
+        createdAt: daysAgo(2),
+        dedupKey: 'seed-ntf-dimas-failed-netflix',
+      },
+      {
+        userId: ratna.userId,
+        category: 'SUBSCRIPTION' as const,
+        eventType: 'MANDATE_REMINDER',
+        title: 'Pengingat debet: PLN Pascabayar',
+        body: 'Tagihan PLN Pascabayar jatuh tempo tanggal 20. Saldo kamu mencukupi.',
+        referenceType: 'MANDATE',
+        referenceId: String(mPln.mandateId),
+        metadataJson: JSON.stringify({
+          flags: { priceHikeDetected: false, balanceSufficient: true },
+          estimatedAmount: '1850000.00',
+          bniFee: '2500.00',
+          totalEstimated: '1852500.00',
+          daysBefore: 2,
+          actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        }),
+        isRead: false,
+        readAt: null,
+        createdAt: hoursAgo(20),
+        dedupKey: 'seed-ntf-ratna-reminder-pln',
+      },
+      {
+        userId: ratna.userId,
+        category: 'TRANSACTION' as const,
+        eventType: 'DEBIT_FAILED',
+        title: 'Pembayaran PLN tertunda',
+        body: 'Penagihan PLN Pascabayar gagal karena gangguan mitra dan akan dicoba ulang.',
+        referenceType: 'TRANSACTION',
+        referenceId: String(plnRetryTx.transactionId),
+        metadataJson: JSON.stringify({
+          transactionId: plnRetryTx.transactionId,
+          mandateId: mPln.mandateId,
+          billerCode: 'PLN_POST',
+          totalDebited: '1852500.00',
+          status: 'RETRY_QUEUE',
+          responseCode: '504',
+          failureCode: 'PARTNER_TIMEOUT',
+        }),
+        isRead: true,
+        readAt: daysAgo(1),
+        createdAt: daysAgo(1),
+        dedupKey: 'seed-ntf-ratna-retry-pln',
+      },
+    ];
+
+    for (const ntf of demoNotifications) {
+      if (!(await notificationRepo.findOne({ where: { dedupKey: ntf.dedupKey } }))) {
+        await notificationRepo.save(
+          notificationRepo.create({
+            ...ntf,
+            adminId: null,
+            channel: 'IN_APP',
+            deliveryStatus: 'SENT',
+          })
+        );
+      }
     }
   });
 

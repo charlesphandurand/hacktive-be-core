@@ -220,20 +220,26 @@ describe('MOD-05 Notifications Hub & Smart Alerts — HTTP Integration Tests (Su
       ).toHaveLength(1);
     });
 
-    it('TC-NTF-20: accepts inclusive boundaries daysBefore = 0 (Day-H) and daysBefore = 14', async () => {
-      const zeroRes = await request(app)
-        .put('/api/v1/notifications/preferences')
-        .set('Authorization', `Bearer ${dimasToken}`)
-        .send({ daysBefore: 0, isEnabled: true, alertOnPriceHike: true });
-      expect(zeroRes.status).toBe(200);
-      expect(zeroRes.body.data.daysBefore).toBe(0);
+    it('TC-NTF-20: accepts PRD enum daysBefore {1, 2, 3, 5, 7} and rejects 0, 4, 6, 8, 14 with 400 VALIDATION_ERROR', async () => {
+      for (const validDay of [1, 2, 3, 5, 7]) {
+        const res = await request(app)
+          .put('/api/v1/notifications/preferences')
+          .set('Authorization', `Bearer ${dimasToken}`)
+          .send({ daysBefore: validDay, isEnabled: true, alertOnPriceHike: true });
+        expect(res.status).toBe(200);
+        expect(res.body.data.daysBefore).toBe(validDay);
+      }
 
-      const maxRes = await request(app)
-        .put('/api/v1/notifications/preferences')
-        .set('Authorization', `Bearer ${dimasToken}`)
-        .send({ daysBefore: 14, isEnabled: false, alertOnPriceHike: false });
-      expect(maxRes.status).toBe(200);
-      expect(maxRes.body.data.daysBefore).toBe(14);
+      for (const badDay of [0, 4, 6, 8, 14]) {
+        const res = await request(app)
+          .put('/api/v1/notifications/preferences')
+          .set('Authorization', `Bearer ${dimasToken}`)
+          .send({ daysBefore: badDay, isEnabled: false, alertOnPriceHike: false });
+        assertStandardErrorEnvelope(res, 400, 'VALIDATION_ERROR');
+        expect(JSON.stringify(res.body.error.details)).toContain(
+          'daysBefore must be one of 1, 2, 3, 5, 7'
+        );
+      }
     });
 
     it('TC-NTF-21: PUT /notifications/preferences creates preference row when user had none yet', async () => {
@@ -280,7 +286,7 @@ describe('MOD-05 Notifications Hub & Smart Alerts — HTTP Integration Tests (Su
       const ratnaPut = await request(app)
         .put('/api/v1/notifications/preferences')
         .set('Authorization', `Bearer ${ratnaToken}`)
-        .send({ daysBefore: 10, isEnabled: true, alertOnPriceHike: false });
+        .send({ daysBefore: 5, isEnabled: true, alertOnPriceHike: false });
       expect(ratnaPut.status).toBe(200);
 
       const dimasGet = await request(app)

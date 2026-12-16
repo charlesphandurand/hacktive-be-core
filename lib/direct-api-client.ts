@@ -11,6 +11,7 @@ export interface DirectInquiryResponse {
   amount: string;
   customerName?: string;
   responseCode: string;
+  billingCycleDay?: number;
 }
 
 export interface DirectChargeRequest {
@@ -38,22 +39,29 @@ export const directApiClient = {
     payload: DirectInquiryRequest
   ): Promise<DirectInquiryResponse> {
     if (isMockMode()) {
+      const applyQaPriceHike = (baseAmount: string): string =>
+        payload.customerRefNumber.endsWith('99')
+          ? Money.toFixed2(Money.mul(Money.from(baseAmount), '1.25'))
+          : baseAmount;
+
       if (payload.billerCode === 'PLN_POST') {
         return {
-          amount: '1850000.00',
+          amount: applyQaPriceHike('1850000.00'),
           customerName: 'RATNA SARI',
           responseCode: '200',
+          billingCycleDay: 20,
         };
       }
       if (payload.billerCode === 'TELKOM_INDI') {
         return {
-          amount: '425000.00',
+          amount: applyQaPriceHike('425000.00'),
           customerName: 'DIMAS ADITYA',
           responseCode: '200',
+          billingCycleDay: 15,
         };
       }
       return {
-        amount: '100000.00',
+        amount: applyQaPriceHike('100000.00'),
         customerName: 'SUBSCRIBER',
         responseCode: '200',
       };
@@ -64,15 +72,27 @@ export const directApiClient = {
         amount: string | number;
         customerName?: string;
         responseCode?: string;
+        billingCycleDay?: number;
+        dueDay?: number;
       }>(endpointUrl, payload, {
         timeout: getTimeoutMs(),
         headers: { 'Content-Type': 'application/json' },
       });
 
+      const rawCycleDay = response.data.billingCycleDay ?? response.data.dueDay;
+      const billingCycleDay =
+        typeof rawCycleDay === 'number' &&
+        Number.isInteger(rawCycleDay) &&
+        rawCycleDay >= 1 &&
+        rawCycleDay <= 31
+          ? rawCycleDay
+          : undefined;
+
       return {
         amount: Money.toFixed2(response.data.amount),
         customerName: response.data.customerName,
         responseCode: response.data.responseCode || String(response.status),
+        ...(billingCycleDay !== undefined ? { billingCycleDay } : {}),
       };
     } catch (err) {
       if (axios.isAxiosError(err)) {

@@ -49,9 +49,23 @@ Dependencies:
 | `IS_BIOMETRIC_VERIFIED` | `CHAR(1)` | `oracleBooleanTransformer`, `CHECK ('Y','N')` | Must be `'Y'` on registration |
 | `STATUS` | `VARCHAR2(15)` | `CHECK ('ACTIVE','PAUSED','TERMINATED')` | Mandate lifecycle status |
 | `LAST_DETECTED_AMOUNT` | `NUMBER(15, 2)` | `decimalTransformer`, `DEFAULT 0.00` | Initial/last debited bill amount |
+| `PRICE_HIKE_AMOUNT` | `NUMBER(15, 2)` | `decimalTransformer`, `NULL` | Persisted upcoming amount when price hike (>20%) is detected (`BE-06`) |
+| `PRICE_HIKE_DETECTED_AT` | `TIMESTAMP` | `NULL` | Timestamp when active price hike was first detected |
+| `PRICE_HIKE_ACK_AT` | `TIMESTAMP` | `NULL` | Timestamp when customer acknowledged the price hike ("Tetap Lanjutkan") |
 | `CREATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
-- **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (USER_ID, BILLER_ID, CUSTOMER_REF_NUMBER)`. *(Note: If a previously `TERMINATED` mandate shares the same tuple, decide cleanly whether to reactivate or reject `409`; recommended: reject duplicate `ACTIVE`/`PAUSED` with `409 MANDATE_ALREADY_EXISTS`, and if `TERMINATED` exists for the same `(userId, billerId, customerRefNumber)`, either update-reactivate with fresh biometric consent inside a transaction or document unique key behavior explicitly.)*
+- **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (USER_ID, BILLER_ID, CUSTOMER_REF_NUMBER)`.
+
+### Table: `MANUAL_REMINDERS` (`BE-13`)
+| Column | Oracle Type | Transformer / Constraint | Notes |
+| :--- | :--- | :--- | :--- |
+| `REMINDER_ID` | `NUMBER(10)` | `PK`, `IDENTITY` | Surrogate manual reminder ID |
+| `USER_ID` | `NUMBER(10)` | `FK -> USERS(USER_ID)` | Owning customer |
+| `BILLER_ID` | `NUMBER(10)` | `FK -> BILLERS(BILLER_ID)` | Referenced biller (`MAINTENANCE` permitted) |
+| `CUSTOMER_REF_NUMBER` | `VARCHAR2(100)` | `NOT NULL` | Validated subscriber reference ID |
+| `DUE_DAY` | `NUMBER(2)` | `CHECK (1..31)` | Monthly reminder due day |
+| `STATUS` | `VARCHAR2(12)` | `CHECK ('ACTIVE','CANCELLED')` | Soft-delete / auto-cancel status |
+| `CREATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ---
 
@@ -62,10 +76,17 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
 | Method | Path | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/subscriptions` | Register new auto-debit mandate with one-time biometric verification (`FT-MND-01`) |
-| `GET` | `/api/v1/subscriptions` | List customer's mandates (filter by `status`, `category`) |
-| `GET` | `/api/v1/subscriptions/calendar` | Unified monthly calendar view (`?month=YYYY-MM`) (`FT-MND-02`) |
-| `GET` | `/api/v1/subscriptions/:mandateId` | Get mandate detail with biller, account, and recent transactions |
+| `GET` | `/api/v1/subscriptions` | List customer's mandates (`mandateNumber`, `priceHike`, filter by `status`, `category`) |
+| `GET` | `/api/v1/subscriptions/calendar` | Unified monthly calendar view (`?month=YYYY-MM`) with `totalPaid`, `totalUpcoming`, integer `paidPercent`, `previousMonthTotal`, `deltaFromPreviousMonth`, `fundingSummary`, and item `paymentStatus` / `priceHike` (`FT-MND-02`, `BE-08`) |
+| `POST` | `/api/v1/subscriptions/manual-reminders` | Save manual pay reminder when biller is unreachable/`MAINTENANCE` (`BE-13`) |
+| `GET` | `/api/v1/subscriptions/manual-reminders` | List customer's `ACTIVE` manual reminders (`BE-13`) |
+| `DELETE` | `/api/v1/subscriptions/manual-reminders/:reminderId` | Soft-cancel an owned manual reminder (`status: 'CANCELLED'`, `BE-13`) |
+| `GET` | `/api/v1/subscriptions/:mandateId` | Get mandate detail with biller, account, `recentTransactions` (`referenceNumber`, `failureCode`), and 6-month `amountHistory` (`BE-07`) |
 | `PATCH` | `/api/v1/subscriptions/:mandateId/status` | Pause, Resume, or Terminate mandate (`FT-MND-03`) |
+| `POST` | `/api/v1/subscriptions/:mandateId/price-hike/acknowledge` | Customer confirms active price hike ("Tetap Lanjutkan"), promoting `priceHikeAmount` to `lastDetectedAmount` (`BE-06`; `409 PRICE_HIKE_NOT_ACTIVE` if none) |
+
+> [!IMPORTANT]
+> Register `/calendar` and `/manual-reminders*` strictly **before** parameterized `/:mandateId` in `subscriptions.route.ts`.
 
 ### 4.1 `POST /api/v1/subscriptions` (One-Time Biometric Mandate Binding)
 - **Request Body (Zod):**
@@ -89,6 +110,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
     "message": "Subscription mandate registered with biometric consent",
     "data": {
       "mandateId": 4,
+      "mandateNumber": "MDT-20261202-0004",
       "accountId": 1,
       "billerId": 1,
       "billerName": "Spotify Premium",
@@ -100,6 +122,7 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
       "lastDetectedAmount": "54990.00",
       "bniFee": "1500.00",
       "estimatedTotal": "56490.00",
+      "priceHike": null,
       "createdAt": "2026-12-02T02:15:00.000Z"
     }
   }
@@ -124,6 +147,19 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
       "totalEstimatedCommitment": "240990.00",
       "totalEstimatedFees": "3500.00",
       "totalEstimatedWithFees": "244490.00",
+      "totalPaid": "56490.00",
+      "totalUpcoming": "188000.00",
+      "paidPercent": 23,
+      "previousMonthTotal": "56490.00",
+      "deltaFromPreviousMonth": "188000.00",
+      "fundingSummary": {
+        "accountId": 1,
+        "accountNumber": "0987654321",
+        "accountType": "BNI TAPLUS MUDA",
+        "balance": "8500000.00",
+        "isSufficient": true,
+        "shortfall": "0.00"
+      },
       "activeCount": 2,
       "items": [
         {
@@ -138,7 +174,10 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
           "estimatedAmount": "54990.00",
           "bniFee": "1500.00",
           "estimatedTotal": "56490.00",
-          "status": "ACTIVE"
+          "status": "ACTIVE",
+          "paymentStatus": "PAID",
+          "transactionId": 101,
+          "priceHike": null
         },
         {
           "mandateId": 2,
@@ -152,7 +191,10 @@ Base Prefix: `/api/v1/subscriptions` *(Canonical route for Journey Map `/api/v1/
           "estimatedAmount": "186000.00",
           "bniFee": "2000.00",
           "estimatedTotal": "188000.00",
-          "status": "ACTIVE"
+          "status": "ACTIVE",
+          "paymentStatus": "UPCOMING",
+          "transactionId": null,
+          "priceHike": null
         }
       ]
     }

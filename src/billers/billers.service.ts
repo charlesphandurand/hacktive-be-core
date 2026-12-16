@@ -43,6 +43,7 @@ function toCustomerBillerDTO(biller: BillerEntity): CustomerBillerDTO {
     regexValidator: biller.regexValidator,
     logoUrl: biller.logoUrl,
     status: biller.status,
+    maintenanceUntil: biller.status === 'MAINTENANCE' ? toIso(biller.reactivateAt) : null,
   };
 }
 
@@ -62,6 +63,7 @@ function toAdminBillerDTO(biller: BillerEntity): AdminBillerDTO {
     maintenanceNote: biller.maintenanceNote ?? null,
     maintenanceAt: toIso(biller.maintenanceAt),
     reactivateAt: toIso(biller.reactivateAt),
+    defaultBillingDay: biller.defaultBillingDay ?? null,
   };
 }
 
@@ -140,11 +142,43 @@ export class BillersService {
     return biller;
   }
 
+  /**
+   * Validates biller existence and customer reference regex for saving a manual reminder (BE-13).
+   * Intentionally permits MAINTENANCE billers since manual reminders are created when billers are down.
+   */
+  async validateBillerForManualReminder(billerId: number, customerRefNumber: string): Promise<BillerEntity> {
+    const repo = AppDataSource.getRepository(BillerEntity);
+    const biller = await repo.findOne({ where: { billerId } });
+
+    if (!biller) {
+      throw new NotFoundError("BILLER_NOT_FOUND", "Biller not found");
+    }
+
+    if (biller.status === "INACTIVE") {
+      throw new BadRequestError("BILLER_INACTIVE", `${biller.displayName} is inactive`);
+    }
+
+    if (biller.regexValidator) {
+      const regex = new RegExp(biller.regexValidator);
+      if (!regex.test(customerRefNumber)) {
+        throw new BadRequestError("VALIDATION_ERROR", "Customer reference number format is invalid for this biller", [
+          {
+            field: "customerRefNumber",
+            reason: "Customer reference number format is invalid for this biller",
+          },
+        ]);
+      }
+    }
+
+    return biller;
+  }
+
   async inquiryBill(billerId: number, customerRefNumber: string): Promise<BillInquiryResponseDTO> {
     const biller = await this.validateBillerForMandate(billerId, customerRefNumber);
 
     let principalAmount = Money.from(biller.fixedAmount);
     let customerName: string | undefined;
+    let directBillingCycleDay: number | null = null;
 
     if (biller.billingNature === "DYNAMIC") {
       try {
@@ -154,6 +188,7 @@ export class BillersService {
         });
         principalAmount = Money.from(directRes.amount);
         customerName = directRes.customerName;
+        directBillingCycleDay = directRes.billingCycleDay ?? null;
       } catch (err) {
         if (err instanceof AppError) {
           throw err;
@@ -172,6 +207,8 @@ export class BillersService {
 
     const bniFee = Money.from(biller.bniFee);
     const totalPayable = Money.add(principalAmount, bniFee);
+    const billingCycleDay =
+      biller.billingNature === "DYNAMIC" ? directBillingCycleDay : (biller.defaultBillingDay ?? null);
 
     return {
       billerId: biller.billerId,
@@ -183,6 +220,7 @@ export class BillersService {
       totalPayable: Money.toFixed2(totalPayable),
       currency: "IDR",
       ...(customerName ? { customerName } : {}),
+      billingCycleDay,
     };
   }
 
@@ -273,6 +311,7 @@ export class BillersService {
         regexValidator: dto.regexValidator ?? null,
         endpointUrl: dto.endpointUrl,
         logoUrl: dto.logoUrl ?? null,
+        defaultBillingDay: dto.defaultBillingDay ?? null,
         status: "ACTIVE",
       }),
     );
@@ -329,6 +368,9 @@ export class BillersService {
     existing.endpointUrl = dto.endpointUrl ?? existing.endpointUrl;
     if (dto.logoUrl !== undefined) {
       existing.logoUrl = dto.logoUrl;
+    }
+    if (dto.defaultBillingDay !== undefined) {
+      existing.defaultBillingDay = dto.defaultBillingDay;
     }
 
     const updated = await repo.save(existing);

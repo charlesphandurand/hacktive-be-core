@@ -18,7 +18,7 @@ The `notifications` module is architected in **two cleanly separated layers**:
 4. **Admin Operational Alerts & Announcements:** Internal portal staff receive operational inbox alerts (e.g., batch debit failure spikes, `RETRY_QUEUE` escalations, biller maintenance) and authorized admins (`ADMIN_OPS`, `SUPER_ADMIN`) can dispatch targeted or broadcast announcements to customers or admins.
 
 ### Layer B — Subscription Early-Warning Preferences & Anomaly Helpers (MVP Scope)
-5. **Customizable Early-Warning Setting (`FT-NTF-01`):** Customers configure their subscription reminder lead time (`daysBefore`: `0` to `14`, default `3` = `H-3`) or mute subscription reminders (`isEnabled = false` = Silent Auto-Debit) in `NOTIFICATION_PREFERENCES`.
+5. **Customizable Early-Warning Setting (`FT-NTF-01`):** Customers configure their subscription reminder lead time (`daysBefore` ∈ `{1, 2, 3, 5, 7}`, default `3` = `H-3`) or mute subscription reminders (`isEnabled = false` = Silent Auto-Debit) in `NOTIFICATION_PREFERENCES`. (`BE-09`)
 6. **Price Hike Anomaly Detection (`FT-NTF-03`):** Evaluates whether a `DYNAMIC` biller's upcoming invoice exceeds `lastDetectedAmount` by **strictly more than 20%** (`> 20.00%`) using `decimal.js`, flagging the reminder if `alertOnPriceHike = true`.
 
 > [!NOTE]
@@ -73,7 +73,7 @@ Shared utilities used:
 | :--- | :--- | :--- | :--- |
 | `PREF_ID` | `NUMBER(10)` | `PK`, `IDENTITY` | Surrogate ID |
 | `USER_ID` | `NUMBER(10)` | `UNIQUE`, `FK -> USERS(USER_ID)` | 1:1 per customer |
-| `DAYS_BEFORE` | `NUMBER(2)` | `DEFAULT 3`, `CHECK (days_before BETWEEN 0 AND 14)` | `0` = Day-H, `1..14` = `H-X` |
+| `DAYS_BEFORE` | `NUMBER(2)` | `DEFAULT 3`, `CHECK (days_before IN (1, 2, 3, 5, 7))` | Lead days enum `H-1, H-2, H-3, H-5, H-7` (`BE-09`) |
 | `IS_ENABLED` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'Y'`, `CHECK ('Y','N')` | `false` = Silent Auto-Debit / Mute |
 | `ALERT_ON_PRICE_HIKE` | `CHAR(1)` | `oracleBooleanTransformer`, `DEFAULT 'Y'`, `CHECK ('Y','N')` | Price hike alert opt-in |
 | `UPDATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Updated on every `PUT` |
@@ -210,12 +210,12 @@ Shared utilities used:
 - **Request Body (Zod):**
   ```ts
   z.object({
-    daysBefore: z.number().int().min(0).max(14),
+    daysBefore: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(7)]), // error: "daysBefore must be one of 1, 2, 3, 5, 7"
     isEnabled: z.boolean(),
     alertOnPriceHike: z.boolean(),
   })
   ```
-- **Flow:** Upsert `NOTIFICATION_PREFERENCES` for `req.auth.sub`, update `updatedAt`, return updated DTO. Reject `daysBefore < 0`, `daysBefore > 14`, or non-integer with `400 VALIDATION_ERROR`.
+- **Flow:** Upsert `NOTIFICATION_PREFERENCES` for `req.auth.sub`, update `updatedAt`, return updated DTO. Reject any `daysBefore` outside `{1, 2, 3, 5, 7}` with `400 VALIDATION_ERROR` and reason `'daysBefore must be one of 1, 2, 3, 5, 7'`.
 
 #### `PUT /api/v1/notifications/device-tokens` (`200 OK`)
 - **Request Body (Zod):**
@@ -322,7 +322,7 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
 ### 5.4 Cross-Module Notification Producers (Examples)
 | Producer Module | Recipient | Category | `eventType` | Example `dedupKey` |
 | :--- | :--- | :--- | :--- | :--- |
-| `scheduler` (`05:00 WIB`) | Customer | `SUBSCRIPTION` | `MANDATE_REMINDER` / `PRICE_HIKE_ALERT` | `reminder:m{mandateId}:{YYYY-MM-DD}` |
+| `scheduler` (`05:00 WIB`) | Customer | `SUBSCRIPTION` | `MANDATE_REMINDER` / `PRICE_HIKE_ALERT` / `MANUAL_REMINDER` | `reminder:m{mandateId}:{YYYY-MM-DD}` or `manual-reminder:r{reminderId}:{YYYY-MM-DD}` |
 | `transactions` (Day-H / Retry) | Customer | `TRANSACTION` | `DEBIT_SUCCESS` / `DEBIT_FAILED` | `tx:{transactionId}:{status}` |
 | `transactions` / `scheduler` | Admin (`ADMIN_OPS`) | `OPERATIONS` | `RETRY_QUEUE_ALERT` / `BATCH_SUMMARY` | `ops:batch:{YYYY-MM-DD}:a{adminId}` |
 | `auth` (Biometrics) | Customer | `SECURITY` | `BIOMETRIC_ENROLLED` / `BIOMETRIC_REVOKED` | `null` (event-driven) |

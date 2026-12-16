@@ -9,14 +9,13 @@
 
 ```bash
 # Inside core-be/
-cp .env.example .env           # verify ORACLE_*, JWT_*, EXPO_PUSH_ENABLED
-docker compose up -d oracle-db # start Oracle 23ai Free (if using Docker)
-npm run migration:run          # apply schema migrations
-npm run db:seed                # seed Dimas, Ratna, Budi (ops), Sari (biz), billers & mandates
+cp .env.example .env           # verify ORACLE_PWD, ORACLE_USER=SUBSYNC, ORACLE_PASSWORD, JWT_*, EXPO_PUSH_ENABLED
+# Ensure Oracle Database 23ai Free container is running and healthy (`docker ps`), matching ORACLE_PWD
+npm run db:setup               # runs db:init (create/sync user) + migrations + demo seed
 npm run dev                    # starts Express on http://localhost:3000
 ```
 
-Verify health: `GET http://localhost:3000/health` → `{ "status": "ok", "database": "up" }`.
+Verify health: `GET http://localhost:3000/health` → `{ "status": "ok", "database": "connected" }`.
 
 ### Connecting from Devices
 

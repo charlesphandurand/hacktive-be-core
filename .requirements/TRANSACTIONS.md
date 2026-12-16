@@ -50,6 +50,7 @@ Dependencies:
 | `STATUS` | `VARCHAR2(20)` | `CHECK (IN ('PENDING','SUCCESS','FAILED','RETRY_QUEUE'))` | Settlement state |
 | `RESPONSE_CODE` | `VARCHAR2(10)` | `NULL` | Partner Direct API HTTP/status code (`200`, `400`, `504`) |
 | `FAILURE_REASON` | `VARCHAR2(255)` | `NULL` | Failure message (`Insufficient Balance`, `Partner Timeout`, etc.) |
+| `FAILURE_CODE` | `VARCHAR2(40)` | `NULL` | Closed enum (`INSUFFICIENT_BALANCE`, `ACCOUNT_NOT_ELIGIBLE`, `PARTNER_TIMEOUT`, `PARTNER_UNAVAILABLE`, `PARTNER_REJECTED`, `BILLER_IN_MAINTENANCE`, `MAX_RETRY_EXCEEDED`, `UNKNOWN`; `null` when `SUCCESS`/`PENDING`, `BE-10`) |
 | `RETRY_COUNT` | `NUMBER(2)` | `DEFAULT 0` | Incrementing retry counter |
 | `IDEMPOTENCY_KEY` | `VARCHAR2(64)` | `UNIQUE`, `NOT NULL` | Deduplication key (e.g., `subsync-m1-2026-12` or UUID) |
 | `EXECUTED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Execution timestamp |
@@ -83,6 +84,9 @@ Dependencies:
     "totalDebited": "56490.00",
     "currency": "IDR",
     "responseCode": "200",
+    "failureReason": null,
+    "failureCode": null,
+    "referenceNumber": "SPOTIFY-PREM-20261225-0101",
     "executedAt": "2026-12-25T05:15:02.000Z"
   }
 }

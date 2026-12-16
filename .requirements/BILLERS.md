@@ -54,6 +54,7 @@ Shared utilities used:
 | `MAINTENANCE_NOTE` | `VARCHAR2(500)` | `NULL` | Optional operational note while in `MAINTENANCE` |
 | `MAINTENANCE_AT` | `TIMESTAMP` | `NULL` | Timestamp when biller entered `MAINTENANCE` |
 | `REACTIVATE_AT` | `TIMESTAMP` | `NULL` | Optional scheduled reactivation timestamp (`* * * * *` cron flips back to `ACTIVE`) |
+| `DEFAULT_BILLING_DAY` | `NUMBER(2)` | `NULL`, `CHECK (1..31)` | Suggested default billing cycle day for `FIXED` billers (`BE-12`) |
 | `CREATED_AT` | `TIMESTAMP` | `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ---
@@ -97,7 +98,8 @@ Shared utilities used:
         "totalEstimated": "56490.00",
         "regexValidator": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
         "logoUrl": null,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "maintenanceUntil": null
       }
     ],
     "meta": { "page": 1, "limit": 20, "total": 4, "totalPages": 1 }
@@ -128,7 +130,8 @@ Shared utilities used:
       "bniFee": "2500.00",
       "totalPayable": "1852500.00",
       "currency": "IDR",
-      "customerName": "RATNA SARI"
+      "customerName": "RATNA SARI",
+      "billingCycleDay": 20
     }
   }
   ```
@@ -161,6 +164,7 @@ const createBillerSchema = z.object({
   regexValidator: z.string().max(150).nullable().optional(),
   endpointUrl: z.string().url().max(255),
   logoUrl: z.string().url().max(255).nullable().optional(),
+  defaultBillingDay: z.number().int().min(1).max(31).nullable().optional(),
 });
 ```
 

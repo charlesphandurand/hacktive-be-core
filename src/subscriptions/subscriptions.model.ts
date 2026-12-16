@@ -17,10 +17,13 @@ import {
   BillerStatus,
   BillingNature,
 } from '../billers/billers.model';
-import { TransactionStatus } from '../transactions/transactions.model';
+import { TransactionFailureCode, TransactionStatus } from '../transactions/transactions.model';
 
 export const MANDATE_STATUSES = ['ACTIVE', 'PAUSED', 'TERMINATED'] as const;
 export type MandateStatus = (typeof MANDATE_STATUSES)[number];
+
+export const MANUAL_REMINDER_STATUSES = ['ACTIVE', 'CANCELLED'] as const;
+export type ManualReminderStatus = (typeof MANUAL_REMINDER_STATUSES)[number];
 
 @Entity({ name: 'SUBSCRIPTION_MANDATES' })
 export class SubscriptionMandateEntity {
@@ -67,6 +70,22 @@ export class SubscriptionMandateEntity {
   })
   lastDetectedAmount!: Decimal;
 
+  @Column({
+    name: 'PRICE_HIKE_AMOUNT',
+    type: 'number',
+    precision: 15,
+    scale: 2,
+    nullable: true,
+    transformer: decimalTransformer,
+  })
+  priceHikeAmount!: Decimal | null;
+
+  @Column({ name: 'PRICE_HIKE_DETECTED_AT', type: 'timestamp', nullable: true })
+  priceHikeDetectedAt!: Date | null;
+
+  @Column({ name: 'PRICE_HIKE_ACK_AT', type: 'timestamp', nullable: true })
+  priceHikeAckAt!: Date | null;
+
   @CreateDateColumn({ name: 'CREATED_AT', type: 'timestamp' })
   createdAt!: Date;
 
@@ -83,6 +102,38 @@ export class SubscriptionMandateEntity {
   biller?: BillerEntity;
 }
 
+@Entity({ name: 'MANUAL_REMINDERS' })
+export class ManualReminderEntity {
+  @PrimaryGeneratedColumn({ name: 'REMINDER_ID', type: 'number' })
+  reminderId!: number;
+
+  @Column({ name: 'USER_ID', type: 'number', precision: 10, scale: 0 })
+  userId!: number;
+
+  @Column({ name: 'BILLER_ID', type: 'number', precision: 10, scale: 0 })
+  billerId!: number;
+
+  @Column({ name: 'CUSTOMER_REF_NUMBER', type: 'varchar2', length: 100 })
+  customerRefNumber!: string;
+
+  @Column({ name: 'DUE_DAY', type: 'number', precision: 2, scale: 0 })
+  dueDay!: number;
+
+  @Column({ name: 'STATUS', type: 'varchar2', length: 12, default: 'ACTIVE' })
+  status!: ManualReminderStatus;
+
+  @CreateDateColumn({ name: 'CREATED_AT', type: 'timestamp' })
+  createdAt!: Date;
+
+  @ManyToOne(() => UserEntity)
+  @JoinColumn({ name: 'USER_ID', referencedColumnName: 'userId' })
+  user?: UserEntity;
+
+  @ManyToOne(() => BillerEntity)
+  @JoinColumn({ name: 'BILLER_ID', referencedColumnName: 'billerId' })
+  biller?: BillerEntity;
+}
+
 // =============================================================================
 // Zod Request Validation Schemas & DTOs
 // =============================================================================
@@ -92,6 +143,19 @@ export const mandateIdParamSchema = z.object({
     .string()
     .regex(/^[1-9]\d*$/, 'mandateId must be a positive integer')
     .transform(Number),
+});
+
+export const reminderIdParamSchema = z.object({
+  reminderId: z
+    .string()
+    .regex(/^[1-9]\d*$/, 'reminderId must be a positive integer')
+    .transform(Number),
+});
+
+export const createManualReminderSchema = z.object({
+  billerId: z.number().int().positive(),
+  customerRefNumber: z.string().trim().min(1).max(100),
+  dueDay: z.number().int().min(1).max(31),
 });
 
 export const registerMandateSchema = z.object({
@@ -127,9 +191,19 @@ export type RegisterMandateDTO = z.infer<typeof registerMandateSchema>;
 export type ListMandatesQueryDTO = z.infer<typeof listMandatesQuerySchema>;
 export type CalendarQueryDTO = z.infer<typeof calendarQuerySchema>;
 export type UpdateMandateStatusDTO = z.infer<typeof updateMandateStatusSchema>;
+export type CreateManualReminderDTO = z.infer<typeof createManualReminderSchema>;
+
+export interface MandatePriceHikeDTO {
+  detected: boolean;
+  previousAmount: string;
+  currentAmount: string;
+  increasePercent: string;
+  detectedAt: string;
+}
 
 export interface MandateDTO {
   mandateId: number;
+  mandateNumber: string;
   accountId: number;
   billerId: number;
   billerCode: string;
@@ -143,6 +217,7 @@ export interface MandateDTO {
   lastDetectedAmount: string;
   bniFee: string;
   estimatedTotal: string;
+  priceHike: MandatePriceHikeDTO | null;
   createdAt: string;
 }
 
@@ -154,9 +229,16 @@ export interface MandateTransactionSummaryDTO {
   status: TransactionStatus;
   responseCode: string | null;
   failureReason: string | null;
+  failureCode: TransactionFailureCode | null;
+  referenceNumber: string;
   retryCount: number;
   idempotencyKey: string;
   executedAt: string;
+}
+
+export interface AmountHistoryItemDTO {
+  month: string;
+  amount: string;
 }
 
 export interface MandateDetailDTO extends MandateDTO {
@@ -178,6 +260,18 @@ export interface MandateDetailDTO extends MandateDTO {
     status: BillerStatus;
   };
   recentTransactions: MandateTransactionSummaryDTO[];
+  amountHistory: AmountHistoryItemDTO[];
+}
+
+export type CalendarPaymentStatus = 'PAID' | 'UPCOMING' | 'FAILED' | 'RETRY_QUEUE' | 'PAUSED';
+
+export interface CalendarFundingSummaryDTO {
+  accountId: number;
+  accountNumber: string;
+  accountType: string;
+  balance: string;
+  isSufficient: boolean;
+  shortfall: string;
 }
 
 export interface CalendarItemDTO {
@@ -193,6 +287,9 @@ export interface CalendarItemDTO {
   bniFee: string;
   estimatedTotal: string;
   status: MandateStatus;
+  paymentStatus: CalendarPaymentStatus;
+  transactionId: number | null;
+  priceHike: MandatePriceHikeDTO | null;
 }
 
 export interface SubscriptionCalendarDTO {
@@ -201,6 +298,24 @@ export interface SubscriptionCalendarDTO {
   totalEstimatedCommitment: string;
   totalEstimatedFees: string;
   totalEstimatedWithFees: string;
+  totalPaid: string;
+  totalUpcoming: string;
+  paidPercent: number;
+  previousMonthTotal: string;
+  deltaFromPreviousMonth: string;
+  fundingSummary: CalendarFundingSummaryDTO | null;
   activeCount: number;
   items: CalendarItemDTO[];
+}
+
+export interface ManualReminderDTO {
+  reminderId: number;
+  billerId: number;
+  billerCode: string;
+  billerName: string;
+  category: BillerCategory;
+  customerRefNumber: string;
+  dueDay: number;
+  status: ManualReminderStatus;
+  createdAt: string;
 }

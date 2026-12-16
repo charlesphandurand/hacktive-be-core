@@ -98,7 +98,7 @@ core-be/
 
 ## 4. Quick Start & Local Installation
 
-1. **Start Docker + Oracle Database** and make sure the container status is `healthy` (`docker ps`).
+1. **Start Oracle Database 23ai Free** (e.g., `docker run -d --name oracle-db -p 1521:1521 -e ORACLE_PWD=ChangeMeOracleSys123! -v oracle_data:/opt/oracle/oradata container-registry.oracle.com/database/free:23.26.4.0-lite`) and verify container status is `healthy` (`docker ps`). Note: `ORACLE_PWD` in `.env` **must match** the container's `SYS` password.
 2. **Create and configure `.env`** from `.env.example`:
    ```bash
    # PowerShell
@@ -132,7 +132,7 @@ core-be/
 | `PORT` | `3000` | Express HTTP port |
 | `TZ` | `Asia/Jakarta` | Business timezone (WIB) for scheduler & date boundaries |
 | `ORACLE_PWD` | `ChangeMeOracleSys123!` | Oracle `SYS`/`SYSTEM`/`PDBADMIN` password for `free:23.26.4.0-lite` container init |
-| `ORACLE_USER` | `subsync_app` | Oracle application schema user |
+| `ORACLE_USER` | `SUBSYNC` | Oracle application schema user (`db/data-source.ts` default: `SUBSYNC`) |
 | `ORACLE_PASSWORD` | `ChangeMeSubSync123!` | Oracle application user password |
 | `ORACLE_CONNECT_STRING` | `localhost:1521/FREEPDB1` | Easy Connect string (`oracle-db:1521/FREEPDB1` inside Compose) |
 | `JWT_ACCESS_SECRET` | `32+ char secret` | Signing key for 15-minute Access Tokens |
@@ -175,20 +175,21 @@ core-be/
 
 ## 7. Database Architecture Summary
 
-The Oracle 23ai schema consists of **11 normalized tables** (`synchronize: false` at all times):
+The Oracle 23ai schema consists of **12 normalized tables** (`synchronize: false` at all times):
 1. `USERS` — Mobile banking customers (`wondr by BNI`)
 2. `ADMIN_USERS` — Internal BNI web portal staff (`ADMIN_OPS`, `ADMIN_BIZ`, `SUPER_ADMIN`)
 3. `USER_BIOMETRICS` — Device asymmetric public keys (RSA-2048 / ECDSA-P256)
 4. `REFRESH_TOKENS` — JWT session hashes & revocations with `chk_rt_owner` Exclusive Arc
 5. `ACCOUNTS` — Operational BNI savings accounts (`CHECK (balance >= 0)`)
-6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, circuit breaker `status` + maintenance reason/schedule metadata)
-7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates & billing cycle schedule
-8. `NOTIFICATION_PREFERENCES` — 1:1 customer subscription early-warning (`days_before` 0–14) & anomaly alert toggles
-9. `NOTIFICATIONS` — General-purpose customer & admin notification inbox/delivery log with `chk_ntf_owner` Exclusive Arc & optional `dedup_key`
-10. `USER_DEVICE_TOKENS` — Customer Expo Push Tokens (`ANDROID` / `IOS`) for lock-screen push notifications via Expo Push Service
-11. `TRANSACTION_LOGS` — Immutable debit audit trail, `idempotency_key`, and `RETRY_QUEUE` state
+6. `BILLERS` — Direct REST API partner catalog (`FIXED` / `DYNAMIC`, `bni_fee`, `merchant_fee`, `default_billing_day`, circuit breaker `status` + maintenance reason/schedule metadata)
+7. `SUBSCRIPTION_MANDATES` — Initial biometric-authorized auto-debit mandates, billing cycle schedule & persisted `price_hike_*` alerts
+8. `MANUAL_REMINDERS` — Customer manual pay reminders saved when a biller is unreachable or under `MAINTENANCE`
+9. `NOTIFICATION_PREFERENCES` — 1:1 customer subscription early-warning (`days_before` ∈ `{1,2,3,5,7}`) & anomaly alert toggles
+10. `NOTIFICATIONS` — General-purpose customer & admin notification inbox/delivery log with `chk_ntf_owner` Exclusive Arc & optional `dedup_key`
+11. `USER_DEVICE_TOKENS` — Customer Expo Push Tokens (`ANDROID` / `IOS`) for lock-screen push notifications via Expo Push Service
+12. `TRANSACTION_LOGS` — Immutable debit audit trail, `idempotency_key`, `failure_code`, and `RETRY_QUEUE` state
 
-> **ERD Diagram (draw.io):** [wondr-subsync-erd.drawio](https://drive.google.com/file/d/1ZvkSrG5_bsY-cVXH64h9DO8sbt3D8j1H/view?usp=drivesdk) (local source: [.requirements/wondr-subsync-erd.drawio](.requirements/wondr-subsync-erd.drawio))
+> **ERD Diagram (draw.io):** [wondr-subsync-erd.drawio](https://drive.google.com/file/d/1ZvkSrG5_bsY-cVXH64h9DO8sbt3D8j1H/view?usp=drivesdk)
 
 ---
 

@@ -18,6 +18,18 @@ import { MandateStatus, SubscriptionMandateEntity } from '../subscriptions/subsc
 export const TRANSACTION_STATUSES = ['PENDING', 'SUCCESS', 'FAILED', 'RETRY_QUEUE'] as const;
 export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number];
 
+export const TRANSACTION_FAILURE_CODES = [
+  'INSUFFICIENT_BALANCE',
+  'ACCOUNT_NOT_ELIGIBLE',
+  'PARTNER_TIMEOUT',
+  'PARTNER_UNAVAILABLE',
+  'PARTNER_REJECTED',
+  'BILLER_IN_MAINTENANCE',
+  'MAX_RETRY_EXCEEDED',
+  'UNKNOWN',
+] as const;
+export type TransactionFailureCode = (typeof TRANSACTION_FAILURE_CODES)[number];
+
 export const RETRY_QUEUE_FILTER_STATUSES = ['RETRY_QUEUE', 'FAILED'] as const;
 export type RetryQueueFilterStatus = (typeof RETRY_QUEUE_FILTER_STATUSES)[number];
 
@@ -67,6 +79,9 @@ export class TransactionLogEntity {
 
   @Column({ name: 'FAILURE_REASON', type: 'varchar2', length: 255, nullable: true })
   failureReason!: string | null;
+
+  @Column({ name: 'FAILURE_CODE', type: 'varchar2', length: 40, nullable: true })
+  failureCode!: TransactionFailureCode | null;
 
   @Column({ name: 'RETRY_COUNT', type: 'number', precision: 2, scale: 0, default: 0 })
   retryCount!: number;
@@ -189,6 +204,8 @@ export interface TransactionDTO {
   status: TransactionStatus;
   responseCode: string | null;
   failureReason: string | null;
+  failureCode: TransactionFailureCode | null;
+  referenceNumber: string;
   retryCount: number;
   idempotencyKey: string;
   executedAt: string;

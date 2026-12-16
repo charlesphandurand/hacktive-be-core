@@ -9,6 +9,7 @@ import {
   UnprocessableEntityError,
 } from '../../lib/errors';
 import { logger } from '../../lib/logger';
+import { formatReferenceNumber } from '../../lib/formatters';
 import { Decimal, Money } from '../../lib/money';
 import { AccountEntity } from '../accounts/accounts.model';
 import { AccountsService } from '../accounts/accounts.service';
@@ -38,6 +39,7 @@ import {
   ProcessRetryQueueResultDTO,
   RetryQueueItemDTO,
   TransactionDTO,
+  TransactionFailureCode,
   TransactionLogEntity,
   TransactionReceiptDTO,
 } from './transactions.model';
@@ -102,6 +104,35 @@ function getPartnerResponseCode(err: unknown): string {
   return '500';
 }
 
+/** Maps operational domain or partner errors to the closed BE-10 failureCode enum. */
+export function toFailureCode(err: unknown): TransactionFailureCode {
+  if (err && typeof err === 'object') {
+    const code = (err as { code?: unknown }).code;
+    switch (code) {
+      case 'INSUFFICIENT_BALANCE':
+        return 'INSUFFICIENT_BALANCE';
+      case 'ACCOUNT_NOT_ELIGIBLE':
+      case 'ACCOUNT_NOT_ACTIVE':
+        return 'ACCOUNT_NOT_ELIGIBLE';
+      case 'PARTNER_TIMEOUT':
+        return 'PARTNER_TIMEOUT';
+      case 'PARTNER_UNAVAILABLE':
+        return 'PARTNER_UNAVAILABLE';
+      case 'PARTNER_INQUIRY_REJECTED':
+      case 'PARTNER_CHARGE_REJECTED':
+      case 'PARTNER_REJECTED':
+        return 'PARTNER_REJECTED';
+      case 'BILLER_IN_MAINTENANCE':
+        return 'BILLER_IN_MAINTENANCE';
+      case 'MAX_RETRY_EXCEEDED':
+        return 'MAX_RETRY_EXCEEDED';
+      default:
+        break;
+    }
+  }
+  return 'UNKNOWN';
+}
+
 function toTransactionDTO(
   tx: TransactionLogEntity,
   mandate?: SubscriptionMandateEntity | null,
@@ -128,6 +159,13 @@ function toTransactionDTO(
     status: tx.status,
     responseCode: tx.responseCode,
     failureReason: tx.failureReason,
+    failureCode:
+      tx.status === 'SUCCESS' || tx.status === 'PENDING' ? null : (tx.failureCode ?? null),
+    referenceNumber: formatReferenceNumber(
+      resolvedBiller?.billerCode ?? 'UNKNOWN',
+      tx.transactionId,
+      tx.executedAt
+    ),
     retryCount: tx.retryCount,
     idempotencyKey: tx.idempotencyKey,
     executedAt: toIsoString(tx.executedAt),
@@ -350,6 +388,7 @@ export class TransactionsService {
           totalDebited: totalStr,
           status: tx.status,
           responseCode: tx.responseCode,
+          failureCode: tx.failureCode ?? null,
         },
       });
     } catch (err) {
@@ -453,6 +492,7 @@ export class TransactionsService {
         existingTx.retryCount = nextRetryCount;
         existingTx.responseCode = null;
         existingTx.failureReason = null;
+        existingTx.failureCode = null;
         existingTx.executedAt = new Date();
         committedTx = await qrTxRepo.save(existingTx);
       } else {
@@ -464,6 +504,7 @@ export class TransactionsService {
           status: 'PENDING',
           responseCode: null,
           failureReason: null,
+          failureCode: null,
           retryCount: 0,
           idempotencyKey,
           executedAt: new Date(),
@@ -485,12 +526,14 @@ export class TransactionsService {
 
       if (isAccountRuleFailure) {
         const failureReason = err instanceof Error ? err.message : 'Account debit declined';
+        const failureCode = toFailureCode(err);
         let failedRecord: TransactionLogEntity;
         if (existingTx) {
           existingTx.status = 'FAILED';
           existingTx.retryCount = nextRetryCount;
           existingTx.responseCode = '422';
           existingTx.failureReason = failureReason;
+          existingTx.failureCode = failureCode;
           existingTx.executedAt = new Date();
           failedRecord = await txRepo.save(existingTx);
         } else {
@@ -503,6 +546,7 @@ export class TransactionsService {
               status: 'FAILED',
               responseCode: '422',
               failureReason,
+              failureCode,
               retryCount: 0,
               idempotencyKey,
               executedAt: new Date(),
@@ -531,11 +575,16 @@ export class TransactionsService {
       committedTx.status = 'SUCCESS';
       committedTx.responseCode = chargeResult.responseCode || '200';
       committedTx.failureReason = null;
+      committedTx.failureCode = null;
       committedTx.executedAt = new Date();
       const settledTx = await txRepo.save(committedTx);
 
-      if (!Money.eq(mandate.lastDetectedAmount, amount)) {
+      const hasPendingPriceHike =
+        mandate.priceHikeAmount !== null && mandate.priceHikeAmount !== undefined;
+      if (!Money.eq(mandate.lastDetectedAmount, amount) || hasPendingPriceHike) {
         mandate.lastDetectedAmount = amount;
+        mandate.priceHikeAmount = null;
+        mandate.priceHikeDetectedAt = null;
         await mandateRepo.save(mandate);
       }
 
@@ -546,12 +595,14 @@ export class TransactionsService {
 
       const errMessage = err instanceof Error ? err.message : String(err);
       const responseCode = getPartnerResponseCode(err);
+      const failureCode = toFailureCode(err);
 
       if (isTransientPartnerError(err)) {
         if (isRetry && nextRetryCount >= MAX_RETRY_COUNT) {
           committedTx.status = 'FAILED';
           committedTx.responseCode = responseCode;
           committedTx.failureReason = `Max retry attempts exceeded (${MAX_RETRY_COUNT}): ${errMessage}`;
+          committedTx.failureCode = 'MAX_RETRY_EXCEEDED';
           committedTx.executedAt = new Date();
           const maxedTx = await txRepo.save(committedTx);
           await this.notifyCustomerDebitOutcome(maxedTx, mandate, biller, 'DEBIT_FAILED');
@@ -561,6 +612,7 @@ export class TransactionsService {
         committedTx.status = 'RETRY_QUEUE';
         committedTx.responseCode = responseCode;
         committedTx.failureReason = errMessage;
+        committedTx.failureCode = failureCode;
         committedTx.executedAt = new Date();
         const queuedTx = await txRepo.save(committedTx);
         await this.notifyOpsAdminsRetryQueue(queuedTx, mandate, biller);
@@ -570,6 +622,7 @@ export class TransactionsService {
       committedTx.status = 'FAILED';
       committedTx.responseCode = responseCode;
       committedTx.failureReason = errMessage;
+      committedTx.failureCode = failureCode;
       committedTx.executedAt = new Date();
       const failedTx = await txRepo.save(committedTx);
       await this.notifyCustomerDebitOutcome(failedTx, mandate, biller, 'DEBIT_FAILED');
@@ -588,8 +641,9 @@ export class TransactionsService {
     const mandateId = typeof input === 'number' ? input : input.mandateId;
     const suppliedKey = typeof input === 'number' ? undefined : input.idempotencyKey;
 
+    let existingByKey: TransactionLogEntity | null = null;
     if (suppliedKey) {
-      const existingByKey = await AppDataSource.getRepository(TransactionLogEntity).findOne({
+      existingByKey = await AppDataSource.getRepository(TransactionLogEntity).findOne({
         where: { idempotencyKey: suppliedKey },
         relations: ['mandate', 'mandate.biller', 'mandate.account'],
       });
@@ -601,6 +655,9 @@ export class TransactionsService {
           );
         }
         if (existingByKey.status === 'SUCCESS') {
+          return this.hydrateTransactionDTO(existingByKey);
+        }
+        if (existingByKey.retryCount >= MAX_RETRY_COUNT) {
           return this.hydrateTransactionDTO(existingByKey);
         }
       }
@@ -624,6 +681,12 @@ export class TransactionsService {
     const totalDebited = Money.add(amount, feeAmount);
     const idempotencyKey = suppliedKey ?? `TX-${mandate.mandateId}-${randomUUID()}`;
 
+    if (existingByKey) {
+      existingByKey.amount = amount;
+      existingByKey.feeAmount = feeAmount;
+      existingByKey.totalDebited = totalDebited;
+    }
+
     return this.executeTwoPhaseDebit({
       mandate,
       biller,
@@ -632,6 +695,7 @@ export class TransactionsService {
       feeAmount,
       totalDebited,
       idempotencyKey,
+      ...(existingByKey ? { existingTx: existingByKey } : {}),
     });
   }
 

@@ -365,8 +365,8 @@ Every `4xx` / `5xx` JSON response MUST follow:
 | :--- | :--- | :--- | :--- |
 | `NODE_ENV` | Yes | `development` / `test` / `production` | Runtime mode |
 | `PORT` | Yes | `3000` | HTTP server port |
-| `ORACLE_PWD` | Docker only | `ChangeMeOracleSys123!` | Oracle `SYS`/`SYSTEM`/`PDBADMIN` password for `free:23.26.4.0-lite` |
-| `ORACLE_USER` | Yes | `subsync_app` | Oracle DB username |
+| `ORACLE_PWD` | Yes (DB Init / Docker) | `ChangeMeOracleSys123!` | Oracle `SYS`/`SYSTEM`/`PDBADMIN` password required by `npm run db:init` & container |
+| `ORACLE_USER` | Yes | `SUBSYNC` | Oracle application DB username (default `SUBSYNC`) |
 | `ORACLE_PASSWORD` | Yes | `***` | Oracle DB password |
 | `ORACLE_CONNECT_STRING` | Yes | `localhost:1521/FREEPDB1` | Oracle `23.26.4.0-lite` Easy Connect string |
 | `JWT_ACCESS_SECRET` | Yes | `32+ char secret` | Secret for 15m Access Tokens |

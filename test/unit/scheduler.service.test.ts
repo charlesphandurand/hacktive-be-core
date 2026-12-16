@@ -669,5 +669,59 @@ describe('MOD-06 Batch Scheduler & Auto-Debit Runner — Unit Tests (Jest)', () 
       const envKeys = new Set(env.values.map((v) => v.key));
       expect(envKeys.has('targetDate')).toBe(true);
     });
+
+    it('BE-06, BE-13 & KI #3 (unit): persists priceHike even when alertOnPriceHike=false, dispatches MANUAL_REMINDER, and skips already-settled WIB month', async () => {
+      const mod = loadSchedulerModule();
+      const service = new mod.SchedulerService();
+
+      // BE-06: alertOnPriceHike=false still persists priceHikeAmount + priceHikeDetectedAt
+      isolateSingleMandate(fixtures.ratnaDynMandate.mandateId);
+      const ratnaPref = schStore.preferences.find((p) => p.userId === fixtures.ratna.userId)!;
+      ratnaPref.alertOnPriceHike = false;
+      mockDirectApiClient.setInquiryBehavior(async () => ({
+        amount: '1300000.00',
+        customerName: 'RATNA SARI',
+        responseCode: '200',
+      }));
+
+      // BE-13: active manual reminder on MAINTENANCE biller due 2026-12-25 (H-3 = 2026-12-22)
+      schStore.saveManualReminder({
+        userId: fixtures.dimas.userId,
+        billerId: fixtures.maintBiller.billerId,
+        customerRefNumber: '081299998888',
+        dueDay: 25,
+        status: 'ACTIVE',
+      });
+
+      const summary = await service.runReminderBatch('2026-12-22');
+      const savedMandate = schStore.mandates.find(
+        (m) => m.mandateId === fixtures.ratnaDynMandate.mandateId
+      )!;
+      expect(Money.toFixed2(savedMandate.priceHikeAmount!)).toBe('1300000.00');
+      expect(savedMandate.priceHikeDetectedAt).toBeInstanceOf(Date);
+
+      const manualNtf = schStore.notifications.filter((n) => n.eventType === 'MANUAL_REMINDER');
+      expect(manualNtf).toHaveLength(1);
+      expect(manualNtf[0].dedupKey).toMatch(/^manual-reminder:r\d+:2026-12-22$/);
+      expect(summary.notificationsSent).toBe(2);
+
+      // Re-run on same day -> deduplicated
+      const second = await service.runReminderBatch('2026-12-22');
+      expect(second.notificationsSent).toBe(0);
+
+      // KI #3: If a mandate already has a SUCCESS tx with non-scheduler idempotencyKey in same WIB month, skip debit
+      schStore.saveTransaction({
+        mandateId: fixtures.ratnaDynMandate.mandateId,
+        amount: '1300000.00',
+        feeAmount: '2500.00',
+        status: 'SUCCESS',
+        responseCode: '200',
+        idempotencyKey: `seed-hist-m${fixtures.ratnaDynMandate.mandateId}-2026-12`,
+        executedAt: new Date('2026-12-05T05:15:00.000+07:00'),
+      });
+      const debitSummary = await service.runDailyDebitBatch('2026-12-25');
+      expect(debitSummary.skippedAlreadySettled).toBe(1);
+      expect(debitSummary.succeeded).toBe(0);
+    });
   });
 });

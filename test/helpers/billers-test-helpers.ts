@@ -98,6 +98,7 @@ export class InMemoryBillersStore {
     endpointUrl: string;
     logoUrl?: string | null;
     status?: BillerStatus;
+    defaultBillingDay?: number | null;
     createdAt?: Date;
   }): BillerEntity {
     const status = (input.status ?? 'ACTIVE') as BillerStatus;
@@ -131,6 +132,7 @@ export class InMemoryBillersStore {
       endpointUrl: input.endpointUrl,
       logoUrl: input.logoUrl ?? null,
       status,
+      defaultBillingDay: input.defaultBillingDay ?? null,
       createdAt: input.createdAt ?? new Date('2026-12-01T00:00:00.000Z'),
     });
     this.billers.push(entity);
@@ -217,6 +219,7 @@ export class InMemoryBillersStore {
       endpointUrl: 'https://api.partner.mock/v1/spotify/charge',
       logoUrl: null,
       status: 'ACTIVE',
+      defaultBillingDay: 25,
     });
 
     const netflix = this.insertBiller({
@@ -231,6 +234,7 @@ export class InMemoryBillersStore {
       endpointUrl: 'https://api.partner.mock/v1/netflix/charge',
       logoUrl: null,
       status: 'ACTIVE',
+      defaultBillingDay: 28,
     });
 
     const pln = this.insertBiller({
@@ -542,6 +546,7 @@ export interface MockDirectApiClient {
       amount: string;
       customerName?: string;
       responseCode: string;
+      billingCycleDay?: number;
     }>,
     [string, { billerCode: string; customerRefNumber: string }]
   >;
@@ -565,6 +570,7 @@ export function createMockDirectApiClient(): MockDirectApiClient {
         amount: '1850000.00',
         customerName: 'RATNA SARI',
         responseCode: '200',
+        billingCycleDay: 20,
       };
     }
     if (payload.billerCode === 'TELKOM_INDI') {
@@ -572,6 +578,7 @@ export function createMockDirectApiClient(): MockDirectApiClient {
         amount: '425000.00',
         customerName: 'DIMAS ADITYA',
         responseCode: '200',
+        billingCycleDay: 15,
       };
     }
     return {

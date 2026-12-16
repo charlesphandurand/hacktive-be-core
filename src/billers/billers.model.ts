@@ -78,6 +78,10 @@ export class BillerEntity {
   @Column({ name: 'REACTIVATE_AT', type: 'timestamp', nullable: true })
   reactivateAt!: Date | null;
 
+  /** Suggested default billing cycle day (1-31) for FIXED billers during inquiry (BE-12). */
+  @Column({ name: 'DEFAULT_BILLING_DAY', type: 'number', precision: 2, scale: 0, nullable: true })
+  defaultBillingDay!: number | null;
+
   @CreateDateColumn({ name: 'CREATED_AT', type: 'timestamp' })
   createdAt!: Date;
 }
@@ -147,6 +151,7 @@ export const createBillerSchema = z.object({
   regexValidator: z.string().max(150).nullable().optional(),
   endpointUrl: httpUrlSchema,
   logoUrl: httpUrlSchema.nullable().optional(),
+  defaultBillingDay: z.number().int().min(1).max(31).nullable().optional(),
 });
 
 export const updateBillerSchema = z.object({
@@ -166,6 +171,7 @@ export const updateBillerSchema = z.object({
   regexValidator: z.string().max(150).nullable().optional(),
   endpointUrl: httpUrlSchema.optional(),
   logoUrl: httpUrlSchema.nullable().optional(),
+  defaultBillingDay: z.number().int().min(1).max(31).nullable().optional(),
 });
 
 export const updateBillerStatusSchema = z
@@ -204,6 +210,7 @@ export interface CustomerBillerDTO {
   regexValidator: string | null;
   logoUrl: string | null;
   status: BillerStatus;
+  maintenanceUntil: string | null;
 }
 
 export interface AdminBillerDTO extends CustomerBillerDTO {
@@ -213,6 +220,7 @@ export interface AdminBillerDTO extends CustomerBillerDTO {
   maintenanceNote: string | null;
   maintenanceAt: string | null;
   reactivateAt: string | null;
+  defaultBillingDay: number | null;
 }
 
 export interface BillInquiryResponseDTO {
@@ -225,4 +233,5 @@ export interface BillInquiryResponseDTO {
   totalPayable: string;
   currency: 'IDR';
   customerName?: string;
+  billingCycleDay: number | null;
 }

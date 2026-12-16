@@ -39,7 +39,7 @@ export function startSchedulerCronJobs(): void {
   }
 
   const timezone = process.env.TZ || "Asia/Jakarta";
-  const isDevelopment = process.env.NODE_ENV === "development";
+  const fastForwardReactivate = process.env.BILLER_REACTIVATE_FAST_FORWARD === "true";
 
   const reminderTask = cron.schedule(
     "0 5 * * *",
@@ -78,7 +78,7 @@ export function startSchedulerCronJobs(): void {
     "* * * * *",
     () => {
       void billersService
-        .reactivateDueBillers(isDevelopment ? nextYear() : undefined)
+        .reactivateDueBillers(fastForwardReactivate ? nextYear() : undefined)
         .then((codes) => {
           if (codes.length > 0) {
             logger.info("Billers reactivated from scheduled maintenance", { billers: codes });

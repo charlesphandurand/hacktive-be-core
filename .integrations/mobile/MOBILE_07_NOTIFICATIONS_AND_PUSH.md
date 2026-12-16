@@ -56,8 +56,9 @@ All endpoints require `Authorization: Bearer <customer accessToken>`.
 
 ### 1.2 Subscription Reminder Preferences & Upcoming Preview
 - **`GET /api/v1/notifications/preferences`** → auto-provisions default (`daysBefore: 3, isEnabled: true, alertOnPriceHike: true`) if missing.
-- **`PUT /api/v1/notifications/preferences`** → body `{ daysBefore: 0..14, isEnabled: boolean, alertOnPriceHike: boolean }`.
-  - `daysBefore: 0` = Day-H reminder; `1..14` = `H-X` days before.
+- **`PUT /api/v1/notifications/preferences`** → body `{ daysBefore: 1 | 2 | 3 | 5 | 7, isEnabled: boolean, alertOnPriceHike: boolean }`.
+  - Valid `daysBefore` values follow PRD (`1`, `2`, `3`, `5`, `7`); values outside this set return `400 VALIDATION_ERROR` with reason `'daysBefore must be one of 1, 2, 3, 5, 7'`. (`BE-09`)
+  - Scheduler also dispatches `MANUAL_REMINDER` events (`referenceType: 'MANUAL_REMINDER'`) for saved manual reminders when enabled (`BE-13`).
   - `isEnabled: false` = **Silent Auto-Debit** (mutes `SUBSCRIPTION` reminders only; Day-H debits and `TRANSACTION`/`SECURITY` inbox alerts still run).
   - `alertOnPriceHike: true` = flags `DYNAMIC` bills whose upcoming amount is **strictly > 20.00%** above `lastDetectedAmount`.
 - **`GET /api/v1/notifications/upcoming-preview`** → returns `{ preferences, items }` with live `estimatedAmount`, `bniFee`, `totalEstimated`, `priceHikeDetected`, `increasePercent`, and `balanceSufficient` for all `ACTIVE` mandates.

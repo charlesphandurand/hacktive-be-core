@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { sendSuccess } from '../../lib/response';
 import {
+  CreateManualReminderDTO,
   ListMandatesQueryDTO,
   RegisterMandateDTO,
   UpdateMandateStatusDTO,
@@ -42,6 +43,31 @@ export class SubscriptionsController {
     );
     sendSuccess(res, 200, 'Subscription mandate status updated', data);
   };
+
+  acknowledgePriceHike = async (req: Request, res: Response): Promise<void> => {
+    const mandateId = Number(req.params.mandateId);
+    const data = await this.service.acknowledgePriceHike(req.auth!.sub, mandateId);
+    sendSuccess(res, 200, 'Price hike acknowledged', data);
+  };
+
+  createManualReminder = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.service.createManualReminder(
+      req.auth!.sub,
+      req.body as CreateManualReminderDTO
+    );
+    sendSuccess(res, 201, 'Manual reminder created', data);
+  };
+
+  listManualReminders = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.service.listManualReminders(req.auth!.sub);
+    sendSuccess(res, 200, 'Manual reminders retrieved', data);
+  };
+
+  cancelManualReminder = async (req: Request, res: Response): Promise<void> => {
+    const reminderId = Number(req.params.reminderId);
+    const data = await this.service.cancelManualReminder(req.auth!.sub, reminderId);
+    sendSuccess(res, 200, 'Manual reminder cancelled', data);
+  };
 }
 
 const defaultController = new SubscriptionsController();
@@ -51,3 +77,7 @@ export const listMandatesController = defaultController.listMandates;
 export const getCalendarController = defaultController.getCalendar;
 export const getMandateDetailController = defaultController.getMandateDetail;
 export const updateMandateStatusController = defaultController.updateMandateStatus;
+export const acknowledgePriceHikeController = defaultController.acknowledgePriceHike;
+export const createManualReminderController = defaultController.createManualReminder;
+export const listManualRemindersController = defaultController.listManualReminders;
+export const cancelManualReminderController = defaultController.cancelManualReminder;
