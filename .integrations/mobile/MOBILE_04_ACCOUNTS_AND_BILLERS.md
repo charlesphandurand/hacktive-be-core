@@ -65,7 +65,8 @@ All routes require `Authorization: Bearer <customer accessToken>`.
         "totalEstimated": "56490.00",
         "regexValidator": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
         "logoUrl": null,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "maintenanceUntil": null
       }
     ],
     "meta": { "page": 1, "limit": 20, "total": 4, "totalPages": 1 }
@@ -96,7 +97,8 @@ Validates `customerRefNumber` against `regexValidator` and returns the live paya
       "bniFee": "2500.00",
       "totalPayable": "1852500.00",
       "currency": "IDR",
-      "customerName": "RATNA SARI"
+      "customerName": "RATNA SARI",
+      "billingCycleDay": 20
     }
   }
   ```
@@ -167,6 +169,7 @@ export interface CustomerBiller {
   regexValidator: string | null;
   logoUrl: string | null;
   status: BillerStatus;
+  maintenanceUntil: string | null;
 }
 
 export interface BillInquiryResult {
@@ -179,6 +182,7 @@ export interface BillInquiryResult {
   totalPayable: string;
   currency: 'IDR';
   customerName?: string;
+  billingCycleDay: number | null;
 }
 
 export const billersApi = {

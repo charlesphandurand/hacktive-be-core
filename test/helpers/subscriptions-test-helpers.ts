@@ -9,7 +9,12 @@ import {
   BillerStatus,
   BillingNature,
 } from '../../src/billers/billers.model';
-import { MandateStatus, SubscriptionMandateEntity } from '../../src/subscriptions/subscriptions.model';
+import {
+  MandateStatus,
+  ManualReminderEntity,
+  ManualReminderStatus,
+  SubscriptionMandateEntity,
+} from '../../src/subscriptions/subscriptions.model';
 import { TransactionLogEntity, TransactionStatus } from '../../src/transactions/transactions.model';
 import { GeneratedKeyPair, TEST_DEFAULT_PASSWORD } from './auth-test-helpers';
 
@@ -27,6 +32,7 @@ interface SubscriptionsStoreSnapshot {
   accounts: AccountEntity[];
   billers: BillerEntity[];
   mandates: SubscriptionMandateEntity[];
+  manualReminders: ManualReminderEntity[];
   transactions: TransactionLogEntity[];
   seq: {
     userId: number;
@@ -34,6 +40,7 @@ interface SubscriptionsStoreSnapshot {
     accountId: number;
     billerId: number;
     mandateId: number;
+    reminderId: number;
     transactionId: number;
   };
 }
@@ -48,6 +55,7 @@ export class InMemorySubscriptionsStore {
   public accounts: AccountEntity[] = [];
   public billers: BillerEntity[] = [];
   public mandates: SubscriptionMandateEntity[] = [];
+  public manualReminders: ManualReminderEntity[] = [];
   public transactions: TransactionLogEntity[] = [];
   public seq = {
     userId: 1,
@@ -55,6 +63,7 @@ export class InMemorySubscriptionsStore {
     accountId: 1,
     billerId: 1,
     mandateId: 1,
+    reminderId: 1,
     transactionId: 1,
   };
 
@@ -64,6 +73,7 @@ export class InMemorySubscriptionsStore {
     this.accounts = [];
     this.billers = [];
     this.mandates = [];
+    this.manualReminders = [];
     this.transactions = [];
     this.seq = {
       userId: 1,
@@ -71,6 +81,7 @@ export class InMemorySubscriptionsStore {
       accountId: 1,
       billerId: 1,
       mandateId: 1,
+      reminderId: 1,
       transactionId: 1,
     };
   }
@@ -89,7 +100,9 @@ export class InMemorySubscriptionsStore {
       mandates: this.mandates.map((m) => ({
         ...m,
         lastDetectedAmount: Money.from(m.lastDetectedAmount),
+        priceHikeAmount: m.priceHikeAmount != null ? Money.from(m.priceHikeAmount) : null,
       })),
+      manualReminders: this.manualReminders.map((r) => ({ ...r })),
       transactions: this.transactions.map((t) => ({
         ...t,
         amount: Money.from(t.amount),
@@ -113,7 +126,9 @@ export class InMemorySubscriptionsStore {
     this.mandates = snap.mandates.map((m) => ({
       ...m,
       lastDetectedAmount: Money.from(m.lastDetectedAmount),
+      priceHikeAmount: m.priceHikeAmount != null ? Money.from(m.priceHikeAmount) : null,
     }));
+    this.manualReminders = snap.manualReminders.map((r) => ({ ...r }));
     this.transactions = snap.transactions.map((t) => ({
       ...t,
       amount: Money.from(t.amount),
@@ -192,6 +207,7 @@ export class InMemorySubscriptionsStore {
     regexValidator?: string | null;
     endpointUrl: string;
     status?: BillerStatus;
+    defaultBillingDay?: number | null;
   }): BillerEntity {
     const entity = Object.assign(new BillerEntity(), {
       billerId: this.seq.billerId++,
@@ -206,6 +222,7 @@ export class InMemorySubscriptionsStore {
       endpointUrl: input.endpointUrl,
       logoUrl: null,
       status: input.status ?? 'ACTIVE',
+      defaultBillingDay: input.defaultBillingDay ?? null,
       createdAt: new Date('2026-12-01T00:00:00.000Z'),
     });
     this.billers.push(entity);
@@ -213,8 +230,9 @@ export class InMemorySubscriptionsStore {
   }
 
   saveMandate(
-    input: Omit<Partial<SubscriptionMandateEntity>, 'lastDetectedAmount'> & {
+    input: Omit<Partial<SubscriptionMandateEntity>, 'lastDetectedAmount' | 'priceHikeAmount'> & {
       lastDetectedAmount?: Decimal.Value;
+      priceHikeAmount?: Decimal.Value | null;
     }
   ): SubscriptionMandateEntity {
     const billingCycleDay = input.billingCycleDay;
@@ -256,6 +274,12 @@ export class InMemorySubscriptionsStore {
             input.lastDetectedAmount !== undefined
               ? Money.from(input.lastDetectedAmount)
               : current.lastDetectedAmount,
+          priceHikeAmount:
+            input.priceHikeAmount !== undefined
+              ? input.priceHikeAmount === null
+                ? null
+                : Money.from(input.priceHikeAmount)
+              : (current.priceHikeAmount ?? null),
         });
         this.mandates[idx] = updated;
         return updated;
@@ -284,9 +308,37 @@ export class InMemorySubscriptionsStore {
       isBiometricVerified: input.isBiometricVerified ?? true,
       status,
       lastDetectedAmount: Money.from(input.lastDetectedAmount ?? '0.00'),
+      priceHikeAmount:
+        input.priceHikeAmount !== undefined && input.priceHikeAmount !== null
+          ? Money.from(input.priceHikeAmount)
+          : null,
+      priceHikeDetectedAt: input.priceHikeDetectedAt ?? null,
+      priceHikeAckAt: input.priceHikeAckAt ?? null,
       createdAt: input.createdAt ?? new Date('2026-12-01T00:00:00.000Z'),
     });
     this.mandates.push(entity);
+    return entity;
+  }
+
+  saveManualReminder(input: Partial<ManualReminderEntity>): ManualReminderEntity {
+    if (input.reminderId) {
+      const idx = this.manualReminders.findIndex((r) => r.reminderId === input.reminderId);
+      if (idx >= 0) {
+        const updated = Object.assign(this.manualReminders[idx], input);
+        this.manualReminders[idx] = updated;
+        return updated;
+      }
+    }
+    const entity = Object.assign(new ManualReminderEntity(), {
+      reminderId: this.seq.reminderId++,
+      userId: input.userId!,
+      billerId: input.billerId!,
+      customerRefNumber: input.customerRefNumber!,
+      dueDay: input.dueDay!,
+      status: (input.status ?? 'ACTIVE') as ManualReminderStatus,
+      createdAt: input.createdAt ?? new Date('2026-12-01T00:00:00.000Z'),
+    });
+    this.manualReminders.push(entity);
     return entity;
   }
 
@@ -297,6 +349,7 @@ export class InMemorySubscriptionsStore {
     status: TransactionStatus;
     responseCode?: string | null;
     failureReason?: string | null;
+    failureCode?: TransactionLogEntity['failureCode'];
     retryCount?: number;
     idempotencyKey: string;
     executedAt?: Date;
@@ -310,6 +363,7 @@ export class InMemorySubscriptionsStore {
       status: input.status,
       responseCode: input.responseCode ?? null,
       failureReason: input.failureReason ?? null,
+      failureCode: input.failureCode ?? null,
       retryCount: input.retryCount ?? 0,
       idempotencyKey: input.idempotencyKey,
       executedAt: input.executedAt ?? new Date('2026-12-01T05:15:00.000Z'),
@@ -599,6 +653,7 @@ function hydrateMandate(
   return Object.assign(new SubscriptionMandateEntity(), {
     ...row,
     lastDetectedAmount: Money.from(row.lastDetectedAmount),
+    priceHikeAmount: row.priceHikeAmount != null ? Money.from(row.priceHikeAmount) : null,
     createdAt: new Date(row.createdAt.getTime()),
     biller: biller ? { ...biller, fixedAmount: Money.from(biller.fixedAmount), bniFee: Money.from(biller.bniFee), merchantFee: Money.from(biller.merchantFee) } : undefined,
     account: account ? { ...account, balance: Money.from(account.balance) } : undefined,
@@ -608,10 +663,12 @@ function hydrateMandate(
 function matchesWhere(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, expected]) => {
     if (expected === undefined) return true;
-    if (expected && typeof expected === 'object' && '_type' in expected) {
-      const op = expected as { _type: string; _value: unknown };
-      if (op._type === 'in' && Array.isArray(op._value)) {
-        return op._value.includes(row[key]);
+    if (expected && typeof expected === 'object') {
+      const op = expected as { type?: string; value?: unknown; _type?: string; _value?: unknown };
+      const opType = op.type ?? op._type;
+      const opValue = op.value ?? op._value;
+      if (opType === 'in' && Array.isArray(opValue)) {
+        return opValue.includes(row[key]);
       }
     }
     return row[key] === expected;
@@ -625,6 +682,7 @@ export function createMockSubscriptionsDataSource(store: InMemorySubscriptionsSt
     if (entityClass === AccountEntity) return store.accounts as unknown as T[];
     if (entityClass === BillerEntity) return store.billers as unknown as T[];
     if (entityClass === SubscriptionMandateEntity) return store.mandates as unknown as T[];
+    if (entityClass === ManualReminderEntity) return store.manualReminders as unknown as T[];
     if (entityClass === TransactionLogEntity) return store.transactions as unknown as T[];
     return [];
   };
@@ -707,6 +765,12 @@ export function createMockSubscriptionsDataSource(store: InMemorySubscriptionsSt
         return cloneRow(
           entityClass,
           store.saveMandate(entity as Partial<SubscriptionMandateEntity>) as unknown as T
+        );
+      }
+      if (entityClass === ManualReminderEntity) {
+        return cloneRow(
+          entityClass,
+          store.saveManualReminder(entity as Partial<ManualReminderEntity>) as unknown as T
         );
       }
       if (entityClass === UserBiometricEntity) {

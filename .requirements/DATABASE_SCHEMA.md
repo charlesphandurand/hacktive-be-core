@@ -11,8 +11,8 @@
 The **wondr SubSync** database serves as the single source of truth for separated mobile customer and internal web admin authentication, asymmetric device biometric public keys, JWT refresh token sessions, partner biller catalogs, customer auto-debit mandates, customizable reminder preferences, and immutable recurring transaction audit logs.
 
 ### Core Design Principles
-1. **Normalized 11-Table Schema (3NF):**
-   - Authoritative table count is **11 tables**: `USERS`, `ADMIN_USERS`, `USER_BIOMETRICS`, `REFRESH_TOKENS`, `ACCOUNTS`, `BILLERS`, `SUBSCRIPTION_MANDATES`, `NOTIFICATION_PREFERENCES`, `NOTIFICATIONS`, `USER_DEVICE_TOKENS`, and `TRANSACTION_LOGS`. *(Note: Evolved from the original 9-table SRD by adding the general-purpose `NOTIFICATIONS` inbox/delivery table for both customers & admins and `USER_DEVICE_TOKENS` for Expo Push delivery on Android & iOS, while preserving `NOTIFICATION_PREFERENCES` for MVP subscription reminders.)*
+1. **Normalized 12-Table Schema (3NF):**
+   - Authoritative table count is **12 tables**: `USERS`, `ADMIN_USERS`, `USER_BIOMETRICS`, `REFRESH_TOKENS`, `ACCOUNTS`, `BILLERS`, `SUBSCRIPTION_MANDATES`, `MANUAL_REMINDERS`, `NOTIFICATION_PREFERENCES`, `NOTIFICATIONS`, `USER_DEVICE_TOKENS`, and `TRANSACTION_LOGS`. *(Note: Added general `NOTIFICATIONS`, `USER_DEVICE_TOKENS` for Expo Push, and `MANUAL_REMINDERS` [BE-13] for manual pay reminders when billers fail or enter maintenance.)*
 2. **Domain Isolation & Exclusive Arc:** Mobile banking customers (`USERS`) and internal BNI web portal staff (`ADMIN_USERS`) are stored in separate tables. Both `REFRESH_TOKENS` (`chk_rt_owner`) and `NOTIFICATIONS` (`chk_ntf_owner`) enforce an Exclusive Arc so every session or notification belongs to **either** a customer **or** an admin, never both and never neither.
 3. **Oracle 23ai Native Standards:** Uses `NUMBER(x,y)`, `VARCHAR2(n)`, `CLOB`, `TIMESTAMP`, `DATE`, `CHAR(1)` boolean flags (`'Y'` / `'N'`), and `GENERATED ALWAYS AS IDENTITY` surrogate primary keys.
 4. **Strict Money Representation:** Monetary columns use `NUMBER(15, 2)` or `NUMBER(8, 2)`. In TypeORM, these map to `decimal.js` `Decimal` instances via `decimalTransformer` (never native JS `number`).
@@ -110,6 +110,7 @@ erDiagram
         VARCHAR2 maintenance_note
         TIMESTAMP maintenance_at
         TIMESTAMP reactivate_at
+        NUMBER default_billing_day
         TIMESTAMP created_at
     }
 
@@ -124,6 +125,19 @@ erDiagram
         CHAR is_biometric_verified
         VARCHAR2 status
         NUMBER last_detected_amount
+        NUMBER price_hike_amount
+        TIMESTAMP price_hike_detected_at
+        TIMESTAMP price_hike_ack_at
+        TIMESTAMP created_at
+    }
+
+    MANUAL_REMINDERS {
+        NUMBER reminder_id PK
+        NUMBER user_id FK
+        NUMBER biller_id FK
+        VARCHAR2 customer_ref_number
+        NUMBER due_day
+        VARCHAR2 status
         TIMESTAMP created_at
     }
 
@@ -177,6 +191,7 @@ erDiagram
         VARCHAR2 status
         VARCHAR2 response_code
         VARCHAR2 failure_reason
+        VARCHAR2 failure_code
         NUMBER retry_count
         VARCHAR2 idempotency_key UK
         TIMESTAMP executed_at
@@ -185,7 +200,7 @@ erDiagram
 
 ---
 
-## 3. Data Dictionary (All 11 Tables)
+## 3. Data Dictionary (All 12 Tables)
 
 ### 3.1 `USERS` (Mobile Bank Customers)
 Stores customer identities for the `wondr by BNI` mobile application.
@@ -281,6 +296,7 @@ Dynamic partner catalog managed via the Web Admin Portal without backend redeplo
 | `MAINTENANCE_NOTE` | `VARCHAR2(500)` | `NULL` | Optional operational note while in `MAINTENANCE` |
 | `MAINTENANCE_AT` | `TIMESTAMP` | `NULL` | Timestamp when biller entered `MAINTENANCE` |
 | `REACTIVATE_AT` | `TIMESTAMP` | `NULL` | Optional scheduled reactivation timestamp (`* * * * *` cron flips back to `ACTIVE`) |
+| `DEFAULT_BILLING_DAY` | `NUMBER(2)` | `NULL`, `CHECK (DEFAULT_BILLING_DAY BETWEEN 1 AND 31)` | Optional default billing day for FIXED billers (`BE-12`) |
 | `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ### 3.7 `SUBSCRIPTION_MANDATES` (Authorized Auto-Debit Mandates)
@@ -298,9 +314,25 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 | `IS_BIOMETRIC_VERIFIED` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (is_biometric_verified IN ('Y', 'N'))` | Verified initial consent flag |
 | `STATUS` | `VARCHAR2(15)` | `NOT NULL`, `DEFAULT 'ACTIVE'`, `CHECK (status IN ('ACTIVE', 'PAUSED', 'TERMINATED'))` | Lifecycle control state |
 | `LAST_DETECTED_AMOUNT` | `NUMBER(15, 2)` | `NOT NULL`, `DEFAULT 0.00` | Last known/debited principal amount (price hike baseline) |
+| `PRICE_HIKE_AMOUNT` | `NUMBER(15, 2)` | `NULL` | Persisted hiked amount detected by scheduler (`BE-06`) |
+| `PRICE_HIKE_DETECTED_AT` | `TIMESTAMP` | `NULL` | Timestamp when price hike was detected (`BE-06`) |
+| `PRICE_HIKE_ACK_AT` | `TIMESTAMP` | `NULL` | Timestamp when customer acknowledged price hike (`BE-06`) |
 | `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Mandate registration timestamp |
 
 - **Unique Constraint (`uq_user_biller_ref`):** `UNIQUE (user_id, biller_id, customer_ref_number)`.
+
+### 3.7b `MANUAL_REMINDERS` (Manual Payment Reminders — `BE-13`)
+Stores customer manual payment reminders created when a biller times out or is under `MAINTENANCE`.
+
+| Column | Oracle Type | Constraints | Description |
+| :--- | :--- | :--- | :--- |
+| `REMINDER_ID` | `NUMBER(10)` | `PK`, `GENERATED ALWAYS AS IDENTITY` | Unique reminder ID |
+| `USER_ID` | `NUMBER(10)` | `NOT NULL`, `FK -> USERS(USER_ID)` | Owning customer |
+| `BILLER_ID` | `NUMBER(10)` | `NOT NULL`, `FK -> BILLERS(BILLER_ID)` | Target biller |
+| `CUSTOMER_REF_NUMBER` | `VARCHAR2(100)` | `NOT NULL` | Validated subscriber reference ID |
+| `DUE_DAY` | `NUMBER(2)` | `NOT NULL`, `CHECK (DUE_DAY BETWEEN 1 AND 31)` | Monthly reminder day |
+| `STATUS` | `VARCHAR2(12)` | `NOT NULL`, `DEFAULT 'ACTIVE'`, `CHECK (STATUS IN ('ACTIVE', 'CANCELLED'))` | Reminder lifecycle state |
+| `CREATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Creation timestamp |
 
 ### 3.8 `NOTIFICATION_PREFERENCES` (Customer Subscription Reminder Settings)
 1:1 customer preferences for subscription early-warning reminders (`FT-NTF-01`) and smart anomaly alerts (`FT-NTF-03`).
@@ -309,7 +341,7 @@ Binds a customer, funding account, and biller with initial biometric proof and a
 | :--- | :--- | :--- | :--- |
 | `PREF_ID` | `NUMBER(10)` | `PK`, `GENERATED ALWAYS AS IDENTITY` | Unique preference ID |
 | `USER_ID` | `NUMBER(10)` | `UNIQUE`, `NOT NULL`, `FK -> USERS(USER_ID)` | Owning customer (1:1) |
-| `DAYS_BEFORE` | `NUMBER(2)` | `NOT NULL`, `DEFAULT 3`, `CHECK (days_before BETWEEN 0 AND 14)` | Reminder lead days `H-X` (`0` = Day-H) |
+| `DAYS_BEFORE` | `NUMBER(2)` | `NOT NULL`, `DEFAULT 3`, `CHECK (days_before IN (1, 2, 3, 5, 7))` | Reminder lead days `H-X` (`BE-09`) |
 | `IS_ENABLED` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (is_enabled IN ('Y', 'N'))` | `'N'` = Silent Auto-Debit / Mute |
 | `ALERT_ON_PRICE_HIKE` | `CHAR(1)` | `NOT NULL`, `DEFAULT 'Y'`, `CHECK (alert_on_price_hike IN ('Y', 'N'))` | Enable >20% tariff increase warnings |
 | `UPDATED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Last modification timestamp |
@@ -367,6 +399,7 @@ Immutable execution log for auto-debit settlements, failures, and retry queues.
 | `STATUS` | `VARCHAR2(20)` | `NOT NULL`, `DEFAULT 'PENDING'`, `CHECK (status IN ('PENDING', 'SUCCESS', 'FAILED', 'RETRY_QUEUE'))` | Execution outcome |
 | `RESPONSE_CODE` | `VARCHAR2(10)` | `NULL` | Direct API HTTP/status code (`200`, `400`, `504`) |
 | `FAILURE_REASON` | `VARCHAR2(255)` | `NULL` | Error description (e.g., `Insufficient Balance`) |
+| `FAILURE_CODE` | `VARCHAR2(40)` | `NULL` | Closed enum failure code (`INSUFFICIENT_BALANCE`, `PARTNER_TIMEOUT`, etc., `BE-10`) |
 | `RETRY_COUNT` | `NUMBER(2)` | `NOT NULL`, `DEFAULT 0` | Number of retry attempts executed |
 | `IDEMPOTENCY_KEY` | `VARCHAR2(64)` | `UNIQUE`, `NOT NULL` | Unique key preventing duplicate debits |
 | `EXECUTED_AT` | `TIMESTAMP` | `NOT NULL`, `DEFAULT SYSTIMESTAMP` | Execution timestamp |

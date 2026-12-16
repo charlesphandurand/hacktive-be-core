@@ -1,6 +1,7 @@
 import { AppDataSource } from '../../db/data-source';
 import { directApiClient } from '../../lib/direct-api-client';
 import { BadRequestError, ConflictError } from '../../lib/errors';
+import { formatWibYearMonth } from '../../lib/formatters';
 import { logger } from '../../lib/logger';
 import { Decimal, Money } from '../../lib/money';
 import { AccountEntity } from '../accounts/accounts.model';
@@ -8,7 +9,10 @@ import { AdminUserEntity } from '../auth/auth.model';
 import { BillerEntity } from '../billers/billers.model';
 import { NotificationPreferenceEntity } from '../notifications/notifications.model';
 import { NotificationsService } from '../notifications/notifications.service';
-import { SubscriptionMandateEntity } from '../subscriptions/subscriptions.model';
+import {
+  ManualReminderEntity,
+  SubscriptionMandateEntity,
+} from '../subscriptions/subscriptions.model';
 import { TransactionLogEntity } from '../transactions/transactions.model';
 import { TransactionsService } from '../transactions/transactions.service';
 import {
@@ -237,15 +241,37 @@ export class SchedulerService {
         }
 
         try {
-          let upcomingAmount: Decimal;
-          if (biller.billingNature === 'FIXED') {
-            upcomingAmount = Money.from(biller.fixedAmount);
-          } else {
+          const upcomingAmount = await (async (): Promise<Decimal> => {
+            if (biller.billingNature === 'FIXED') {
+              return Money.from(biller.fixedAmount);
+            }
             const inquiry = await directApiClient.inquiryBill(biller.endpointUrl, {
               billerCode: biller.billerCode,
               customerRefNumber: mandate.customerRefNumber,
             });
-            upcomingAmount = Money.from(inquiry.amount);
+            return Money.from(inquiry.amount);
+          })();
+
+          // BE-06: Always persist or clear detected price hike regardless of alertOnPriceHike
+          const hikeEval = this.notificationsService.evaluatePriceHike(
+            Money.from(mandate.lastDetectedAmount),
+            upcomingAmount
+          );
+          const mandateRepo = AppDataSource.getRepository(SubscriptionMandateEntity);
+          if (hikeEval.isPriceHike) {
+            if (
+              mandate.priceHikeAmount === null ||
+              mandate.priceHikeAmount === undefined ||
+              !Money.eq(mandate.priceHikeAmount, upcomingAmount)
+            ) {
+              mandate.priceHikeAmount = upcomingAmount;
+              mandate.priceHikeDetectedAt = new Date();
+              await mandateRepo.save(mandate);
+            }
+          } else if (mandate.priceHikeAmount !== null && mandate.priceHikeAmount !== undefined) {
+            mandate.priceHikeAmount = null;
+            mandate.priceHikeDetectedAt = null;
+            await mandateRepo.save(mandate);
           }
 
           const payload = this.notificationsService.buildReminderPayload({
@@ -275,6 +301,66 @@ export class SchedulerService {
           failures += 1;
           logger.warn('Reminder processing failed for mandate', {
             mandateId: mandate.mandateId,
+            businessDateWib,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      // BE-13: Dispatch MANUAL_REMINDER notifications for ACTIVE manual reminders (no inquiry, no debit)
+      const activeManualReminders = await AppDataSource.getRepository(ManualReminderEntity).find({
+        where: { status: 'ACTIVE' },
+        relations: ['biller'],
+        order: { reminderId: 'ASC' },
+      });
+      const billerRepo = AppDataSource.getRepository(BillerEntity);
+
+      for (const reminder of activeManualReminders) {
+        const biller =
+          reminder.biller ??
+          (await billerRepo.findOne({ where: { billerId: reminder.billerId } }));
+        if (!biller || biller.status === 'INACTIVE') {
+          continue;
+        }
+
+        const pref = prefByUserId.get(reminder.userId);
+        const daysBefore = pref?.daysBefore ?? 3;
+        const isEnabled = pref?.isEnabled ?? true;
+
+        const targetUtc = new Date(Date.UTC(baseYear, baseMonth - 1, baseDay + daysBefore));
+        const dueDateWibStr = `${targetUtc.getUTCFullYear()}-${String(targetUtc.getUTCMonth() + 1).padStart(2, '0')}-${String(targetUtc.getUTCDate()).padStart(2, '0')}`;
+        const dueDateWib = new Date(`${dueDateWibStr}T05:00:00.000+07:00`);
+
+        if (!isBillingDayMatch(reminder.dueDay, dueDateWib) || !isEnabled) {
+          continue;
+        }
+
+        try {
+          const result = await this.notificationsService.send({
+            userId: reminder.userId,
+            category: 'SUBSCRIPTION',
+            eventType: 'MANUAL_REMINDER',
+            title: `Pengingat bayar: ${biller.displayName}`,
+            body: `Tagihan ${biller.displayName} (${reminder.customerRefNumber}) jatuh tempo tanggal ${reminder.dueDay}. Bayar manual lewat wondr, ya.`,
+            referenceType: 'MANUAL_REMINDER',
+            referenceId: String(reminder.reminderId),
+            channel: 'BOTH',
+            dedupKey: `manual-reminder:r${reminder.reminderId}:${businessDateWib}`,
+            metadata: {
+              reminderId: reminder.reminderId,
+              billerId: biller.billerId,
+              billerCode: biller.billerCode,
+              customerRefNumber: reminder.customerRefNumber,
+              dueDate: dueDateWibStr,
+            },
+          });
+          if (!result.deduplicated) {
+            notificationsSent += 1;
+          }
+        } catch (err) {
+          failures += 1;
+          logger.warn('Manual reminder dispatch failed', {
+            reminderId: reminder.reminderId,
             businessDateWib,
             error: err instanceof Error ? err.message : String(err),
           });
@@ -340,9 +426,17 @@ export class SchedulerService {
 
         eligibleMandates += 1;
 
+        const targetMonth = businessDateWib.slice(0, 7);
         const idempotencyKey = buildMonthlyIdempotencyKey(mandate.mandateId, businessDateWib);
         const existingTx = await txRepo.findOne({ where: { idempotencyKey } });
         if (existingTx?.status === 'SUCCESS') {
+          skippedAlreadySettled += 1;
+          continue;
+        }
+        const mandateSuccessTxs = await txRepo.find({
+          where: { mandateId: mandate.mandateId, status: 'SUCCESS' },
+        });
+        if (mandateSuccessTxs.some((t) => formatWibYearMonth(t.executedAt) === targetMonth)) {
           skippedAlreadySettled += 1;
           continue;
         }

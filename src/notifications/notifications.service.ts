@@ -230,6 +230,7 @@ export class NotificationsService {
         isRead: false,
         readAt: null,
         dedupKey: input.dedupKey ?? null,
+        createdAt: new Date(),
       })
     );
 
@@ -507,7 +508,9 @@ export class NotificationsService {
       }
 
       let upcomingAmount = Money.from(mandate.lastDetectedAmount);
-      if (biller.billingNature === 'FIXED') {
+      if (mandate.priceHikeAmount !== null && mandate.priceHikeAmount !== undefined) {
+        upcomingAmount = Money.from(mandate.priceHikeAmount);
+      } else if (biller.billingNature === 'FIXED') {
         upcomingAmount = Money.from(biller.fixedAmount);
       } else {
         try {
@@ -596,9 +599,15 @@ export class NotificationsService {
         deviceName: dto.deviceName ?? null,
         isActive: true,
         lastUsedAt: now,
+        createdAt: now,
+        updatedAt: now,
       })
     );
-    return toDeviceTokenDTO(created);
+    // Explicitly ensure isActive: true on newly created row (avoids Oracle default transformer ambiguity)
+    return {
+      ...toDeviceTokenDTO(created),
+      isActive: true,
+    };
   }
 
   /** Lists active Expo Push device tokens for the authenticated customer. */

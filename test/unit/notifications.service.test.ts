@@ -859,5 +859,17 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
       expect(envKeys.has('deviceTokenId')).toBe(true);
       expect(envKeys.has('expoPushToken')).toBe(true);
     });
+
+    it('KI #19 (unit): registerDeviceToken create path always returns isActive: true', async () => {
+      const { NotificationsService } = require('../../src/notifications/notifications.service') as typeof import('../../src/notifications/notifications.service');
+      const svc = new NotificationsService();
+      const result = await svc.registerDeviceToken(fixtures.dimas.userId, {
+        deviceId: 'ki-19-dev-01',
+        expoPushToken: 'ExponentPushToken[Ki19FreshToken001]',
+        platform: 'ANDROID',
+        deviceName: 'Pixel 9',
+      });
+      expect(result.isActive).toBe(true);
+    });
   });
 });

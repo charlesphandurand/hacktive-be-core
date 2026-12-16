@@ -10,7 +10,7 @@
 ## 1. Feature Overview & Linked Requirements
 
 The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (WIB, UTC+7) using `node-cron`, and exposes protected Admin Operations endpoints so `ADMIN_OPS` can inspect job status or trigger batch runs manually during demos and operational recovery:
-1. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates `> 20%` price-hike anomalies, checks balance adequacy, and persists + dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`) so re-runs never send duplicate alerts.
+1. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X` ∈ `{1,2,3,5,7}`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates & persists `> 20%` price-hike state (`PRICE_HIKE_AMOUNT`, `PRICE_HIKE_DETECTED_AT`) regardless of `alertOnPriceHike`, checks balance adequacy, dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`), and dispatches `MANUAL_REMINDER` notifications (`manual-reminder:r{reminderId}:{YYYY-MM-DD}`) for `ACTIVE` `MANUAL_REMINDERS` (`BE-13`) without inquiry or debit.
 2. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
 3. **Every Minute (`* * * * *`) — Scheduled Biller Reactivation (`FT-BIL-03`):** Calls `BillersService.reactivateDueBillers()` in `Asia/Jakarta` to automatically flip `MAINTENANCE` billers back to `ACTIVE` (and clear `maintenance_reason`, `maintenance_note`, `maintenance_at`, `reactivate_at`) once `BILLERS.reactivate_at <= NOW()`.
 
@@ -38,7 +38,8 @@ Dependencies:
 ## 3. Database Entities & Constraints Involved
 
 The scheduler does not own a dedicated table; it orchestrates queries and updates across:
-- `SUBSCRIPTION_MANDATES` (`billing_cycle_day`, `status`, `is_biometric_verified`, `last_detected_amount`)
+- `SUBSCRIPTION_MANDATES` (`billing_cycle_day`, `status`, `is_biometric_verified`, `last_detected_amount`, `price_hike_amount`, `price_hike_detected_at`)
+- `MANUAL_REMINDERS` (`reminder_id`, `due_day`, `status = 'ACTIVE'`)
 - `NOTIFICATION_PREFERENCES` (`days_before`, `is_enabled`, `alert_on_price_hike`)
 - `NOTIFICATIONS` (persisted customer reminders with daily `dedup_key`, plus `OPERATIONS` summary/retry alerts for `ADMIN_OPS`)
 - `BILLERS` (`status = 'ACTIVE'` circuit-breaker check, `billing_nature`, `fixed_amount`, `bni_fee`, `endpoint_url`)

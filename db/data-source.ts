@@ -7,6 +7,11 @@ import { InitialSchema1733100000000 } from './migrations/1733100000000-InitialSc
 import { NotificationsAndDeviceTokens1733200000000 } from './migrations/1733200000000-NotificationsAndDeviceTokens';
 import { RemoveZombieInactivityTracking1733300000000 } from './migrations/1733300000000-RemoveZombieInactivityTracking';
 import { BillerMaintenanceSchedule1733400000000 } from './migrations/1733400000000-BillerMaintenanceSchedule';
+import { MandatePriceHike1733500000000 } from './migrations/1733500000000-MandatePriceHike';
+import { ReminderDaysEnum1733600000000 } from './migrations/1733600000000-ReminderDaysEnum';
+import { TransactionFailureCode1733700000000 } from './migrations/1733700000000-TransactionFailureCode';
+import { BillerDefaultBillingDay1733800000000 } from './migrations/1733800000000-BillerDefaultBillingDay';
+import { ManualReminders1733900000000 } from './migrations/1733900000000-ManualReminders';
 
 export const AppDataSource = new DataSource({
   type: 'oracle',
@@ -22,6 +27,11 @@ export const AppDataSource = new DataSource({
     NotificationsAndDeviceTokens1733200000000,
     RemoveZombieInactivityTracking1733300000000,
     BillerMaintenanceSchedule1733400000000,
+    MandatePriceHike1733500000000,
+    ReminderDaysEnum1733600000000,
+    TransactionFailureCode1733700000000,
+    BillerDefaultBillingDay1733800000000,
+    ManualReminders1733900000000,
   ],
   migrationsTableName: 'TYPEORM_MIGRATIONS',
   extra: {

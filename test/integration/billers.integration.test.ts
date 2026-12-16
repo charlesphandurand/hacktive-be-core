@@ -321,6 +321,7 @@ describe('MOD-03 Biller Catalog & Partner Config — HTTP Integration Tests (Sup
         totalPayable: '1852500.00',
         currency: 'IDR',
         customerName: 'RATNA SARI',
+        billingCycleDay: 20,
       });
       expect(mockDirectApiClient.inquiryBill).toHaveBeenCalledTimes(1);
     });
@@ -1063,6 +1064,92 @@ describe('MOD-03 Biller Catalog & Partner Config — HTTP Integration Tests (Sup
         .set('Authorization', `Bearer ${adminOpsToken}`)
         .send({});
       assertStandardErrorEnvelope(errRes, 403, 'FORBIDDEN');
+    });
+  });
+
+  // =========================================================================
+  // Suite 8: BE-12 billingCycleDay & BE-14 Customer maintenanceUntil
+  // =========================================================================
+  describe('Suite 8: Gap Spec BE-12 & BE-14', () => {
+    it('BE-12: returns billingCycleDay on inquiry (PLN 20, Spotify 25, unset FIXED null) and validates admin defaultBillingDay', async () => {
+      const spotifyRes = await request(app)
+        .post(`/api/v1/billers/${fixtures.spotify.billerId}/inquiry`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ customerRefNumber: 'dimas.aditya@gmail.com' });
+      expect(spotifyRes.status).toBe(200);
+      expect(spotifyRes.body.data.billingCycleDay).toBe(25);
+
+      const notionRes = await request(app)
+        .post(`/api/v1/billers/${fixtures.notionSaas.billerId}/inquiry`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ customerRefNumber: 'ws-001' });
+      expect(notionRes.status).toBe(200);
+      expect('billingCycleDay' in notionRes.body.data).toBe(true);
+      expect(notionRes.body.data.billingCycleDay).toBeNull();
+
+      const badCreate = await request(app)
+        .post('/api/v1/admin/billers')
+        .set('Authorization', `Bearer ${adminBizToken}`)
+        .send({
+          billerCode: 'BAD_DAY_SAAS',
+          displayName: 'Bad Day',
+          category: 'SAAS',
+          billingNature: 'FIXED',
+          fixedAmount: '50000.00',
+          endpointUrl: 'https://api.partner.mock/v1/badday',
+          defaultBillingDay: 32,
+        });
+      assertStandardErrorEnvelope(badCreate, 400, 'VALIDATION_ERROR');
+
+      const goodUpdate = await request(app)
+        .put(`/api/v1/admin/billers/${fixtures.notionSaas.billerId}`)
+        .set('Authorization', `Bearer ${adminBizToken}`)
+        .send({ defaultBillingDay: 10 });
+      expect(goodUpdate.status).toBe(200);
+      expect(goodUpdate.body.data.defaultBillingDay).toBe(10);
+
+      const notionAfter = await request(app)
+        .post(`/api/v1/billers/${fixtures.notionSaas.billerId}/inquiry`)
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ customerRefNumber: 'ws-001' });
+      expect(notionAfter.body.data.billingCycleDay).toBe(10);
+    });
+
+    it('BE-14: exposes maintenanceUntil on customer billers without leaking maintenanceReason/maintenanceNote', async () => {
+      const reactivateAt = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+      const patchRes = await request(app)
+        .patch(`/api/v1/admin/billers/${fixtures.spotify.billerId}/status`)
+        .set('Authorization', `Bearer ${adminOpsToken}`)
+        .send({
+          status: 'MAINTENANCE',
+          reason: 'Partner gateway upgrade',
+          note: 'Internal ops note only',
+          reactivateAt,
+        });
+      expect(patchRes.status).toBe(200);
+
+      const maintList = await request(app)
+        .get('/api/v1/billers?status=MAINTENANCE')
+        .set('Authorization', `Bearer ${customerToken}`);
+      expect(maintList.status).toBe(200);
+      const spotifyMaint = maintList.body.data.find(
+        (b: { billerCode: string }) => b.billerCode === 'SPOTIFY_PREM'
+      );
+      const existingMaint = maintList.body.data.find(
+        (b: { billerCode: string }) => b.billerCode === 'VIDIO_PREM'
+      );
+      expect(spotifyMaint.maintenanceUntil).toBe(reactivateAt);
+      expect(spotifyMaint.maintenanceReason).toBeUndefined();
+      expect(spotifyMaint.maintenanceNote).toBeUndefined();
+      expect(existingMaint.maintenanceUntil).toBeNull();
+
+      const activeList = await request(app)
+        .get('/api/v1/billers')
+        .set('Authorization', `Bearer ${customerToken}`);
+      for (const b of activeList.body.data) {
+        expect('maintenanceUntil' in b).toBe(true);
+        expect(b.maintenanceUntil).toBeNull();
+      }
     });
   });
 });

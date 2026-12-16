@@ -37,6 +37,9 @@ export type NotificationDeliveryStatus = (typeof NOTIFICATION_DELIVERY_STATUSES)
 export const DEVICE_PLATFORMS = ['ANDROID', 'IOS'] as const;
 export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 
+export const REMINDER_DAYS = [1, 2, 3, 5, 7] as const;
+export type ReminderDay = (typeof REMINDER_DAYS)[number];
+
 @Entity({ name: 'NOTIFICATION_PREFERENCES' })
 export class NotificationPreferenceEntity {
   @PrimaryGeneratedColumn({ name: 'PREF_ID', type: 'number' })
@@ -226,7 +229,12 @@ export const readAllBodySchema = z
   .default({});
 
 export const updatePreferencesSchema = z.object({
-  daysBefore: z.number().int().min(0).max(14),
+  daysBefore: z
+    .number()
+    .int()
+    .refine((v): v is ReminderDay => (REMINDER_DAYS as readonly number[]).includes(v), {
+      message: 'daysBefore must be one of 1, 2, 3, 5, 7',
+    }),
   isEnabled: z.boolean(),
   alertOnPriceHike: z.boolean(),
 });

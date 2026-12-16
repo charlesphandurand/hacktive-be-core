@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { Money } from '../../lib/money';
 import {
   buildAccessJwt,
   ensureTestAuthEnv,
@@ -1099,6 +1100,320 @@ describe('MOD-04 Subscriptions & Biometric Mandate Hub — HTTP Integration Test
 
       expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
       expect(blocked.status).toBeGreaterThanOrEqual(400);
+    });
+  });
+
+  // =========================================================================
+  // Suite 7: BE-08 Calendar Summary, BE-06 Price Hike, BE-07 History, BE-10 Formatters, BE-13 Manual Reminders
+  // =========================================================================
+  describe('Suite 7: Gap Spec BE-06, BE-07, BE-08, BE-10 & BE-13', () => {
+    it('BE-08: returns totalPaid, totalUpcoming, integer paidPercent, previousMonthTotal, deltaFromPreviousMonth, fundingSummary & PAUSED items', async () => {
+      // Dimas has mDimasSpotify (ACTIVE, 56490), mDimasNetflix (ACTIVE, 188000), mDimasNotionPaused (PAUSED, 151000)
+      // Add November 2026 SUCCESS for Spotify (56490) and December 2026 SUCCESS for Spotify (56490)
+      subsStore.insertTransaction({
+        mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+        amount: '54990.00',
+        feeAmount: '1500.00',
+        status: 'SUCCESS',
+        responseCode: '200',
+        idempotencyKey: 'nov-spotify-paid',
+        executedAt: new Date('2026-11-25T05:15:00.000+07:00'),
+      });
+      subsStore.insertTransaction({
+        mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+        amount: '54990.00',
+        feeAmount: '1500.00',
+        status: 'SUCCESS',
+        responseCode: '200',
+        idempotencyKey: 'dec-spotify-paid',
+        executedAt: new Date('2026-12-25T05:15:00.000+07:00'),
+      });
+      // Netflix failed in Dec 2026 -> paymentStatus = FAILED, still part of totalUpcoming
+      subsStore.insertTransaction({
+        mandateId: fixtures.mandates.mDimasNetflix.mandateId,
+        amount: '186000.00',
+        feeAmount: '2000.00',
+        status: 'FAILED',
+        responseCode: '422',
+        failureCode: 'INSUFFICIENT_BALANCE',
+        failureReason: 'Account balance is insufficient for this debit',
+        idempotencyKey: 'dec-netflix-fail',
+        executedAt: new Date('2026-12-10T05:15:00.000+07:00'),
+      });
+
+      const res = await request(app)
+        .get('/api/v1/subscriptions/calendar?month=2026-12')
+        .set('Authorization', `Bearer ${dimasToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        month: '2026-12',
+        totalPaid: '56490.00',
+        totalUpcoming: '188000.00',
+        paidPercent: 23,
+        previousMonthTotal: '112980.00',
+        deltaFromPreviousMonth: '131510.00',
+        activeCount: 2,
+        totalEstimatedWithFees: '244490.00',
+        fundingSummary: {
+          accountId: fixtures.accounts.dimasActiveAcc.accountId,
+          accountNumber: '0987654321',
+          accountType: 'BNI TAPLUS MUDA',
+          balance: '8500000.00',
+          isSufficient: true,
+          shortfall: '0.00',
+        },
+      });
+      expect(typeof res.body.data.paidPercent).toBe('number');
+      expect(Number.isInteger(res.body.data.paidPercent)).toBe(true);
+
+      const spotifyItem = res.body.data.items.find(
+        (i: { billerCode: string }) => i.billerCode === 'SPOTIFY_PREM'
+      );
+      const netflixItem = res.body.data.items.find(
+        (i: { billerCode: string }) => i.billerCode === 'NETFLIX_STD'
+      );
+      const pausedItem = res.body.data.items.find(
+        (i: { mandateId: number }) => i.mandateId === fixtures.mandates.mDimasNotionPaused.mandateId
+      );
+      expect(spotifyItem.paymentStatus).toBe('PAID');
+      expect(typeof spotifyItem.transactionId).toBe('number');
+      expect(netflixItem.paymentStatus).toBe('FAILED');
+      expect(pausedItem).toBeDefined();
+      expect(pausedItem.status).toBe('PAUSED');
+      expect(pausedItem.paymentStatus).toBe('PAUSED');
+    });
+
+    it('BE-08: calculates fundingSummary shortfall when active account balance is below totalUpcoming', async () => {
+      subsStore.accounts[0].balance = Money.from('100000.00');
+      const res = await request(app)
+        .get('/api/v1/subscriptions/calendar?month=2026-02')
+        .set('Authorization', `Bearer ${dimasToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data.fundingSummary).toMatchObject({
+        isSufficient: false,
+        shortfall: '144490.00',
+      });
+    });
+
+    it('BE-06: exposes priceHike on mandate/calendar and POST .../price-hike/acknowledge promotes amount & enforces 409/404', async () => {
+      subsStore.saveMandate({
+        mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+        lastDetectedAmount: '54990.00',
+        priceHikeAmount: '71000.00',
+        priceHikeDetectedAt: new Date('2026-12-10T03:00:00.000Z'),
+      });
+
+      const listRes = await request(app)
+        .get('/api/v1/subscriptions')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(listRes.status).toBe(200);
+      const hiked = listRes.body.data.find(
+        (m: { mandateId: number }) => m.mandateId === fixtures.mandates.mDimasSpotify.mandateId
+      );
+      expect(hiked.estimatedTotal).toBe('72500.00');
+      expect(hiked.priceHike).toEqual({
+        detected: true,
+        previousAmount: '54990.00',
+        currentAmount: '71000.00',
+        increasePercent: '29.11',
+        detectedAt: '2026-12-10T03:00:00.000Z',
+      });
+
+      const ackOk = await request(app)
+        .post(`/api/v1/subscriptions/${fixtures.mandates.mDimasSpotify.mandateId}/price-hike/acknowledge`)
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(ackOk.status).toBe(200);
+      expect(ackOk.body.data.priceHike).toBeNull();
+      expect(ackOk.body.data.lastDetectedAmount).toBe('71000.00');
+
+      const ackAgain = await request(app)
+        .post(`/api/v1/subscriptions/${fixtures.mandates.mDimasSpotify.mandateId}/price-hike/acknowledge`)
+        .set('Authorization', `Bearer ${dimasToken}`);
+      assertStandardErrorEnvelope(ackAgain, 409, 'PRICE_HIKE_NOT_ACTIVE');
+
+      const ackMissing = await request(app)
+        .post('/api/v1/subscriptions/999999/price-hike/acknowledge')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      assertStandardErrorEnvelope(ackMissing, 404, 'MANDATE_NOT_FOUND');
+
+      const ackTerminated = await request(app)
+        .post(`/api/v1/subscriptions/${fixtures.mandates.mDimasIndiTerminated.mandateId}/price-hike/acknowledge`)
+        .set('Authorization', `Bearer ${dimasToken}`);
+      assertStandardErrorEnvelope(ackTerminated, 409, 'MANDATE_TERMINATED_IRREVERSIBLE');
+    });
+
+    it('BE-07 & BE-10: returns 6-month sparse principal-only amountHistory, mandateNumber, referenceNumber & failureCode', async () => {
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+      jest.setSystemTime(new Date('2026-12-15T10:00:00.000Z'));
+
+      try {
+        // Older than 6 months -> omitted
+        subsStore.insertTransaction({
+          mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+          amount: '49000.00',
+          feeAmount: '1500.00',
+          status: 'SUCCESS',
+          idempotencyKey: 'hist-too-old',
+          executedAt: new Date('2026-06-25T05:15:00.000+07:00'),
+        });
+        // Two SUCCESS in Oct 2026 -> keep latest (56000.00)
+        subsStore.insertTransaction({
+          mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+          amount: '54990.00',
+          feeAmount: '1500.00',
+          status: 'SUCCESS',
+          idempotencyKey: 'hist-oct-1',
+          executedAt: new Date('2026-10-10T05:15:00.000+07:00'),
+        });
+        subsStore.insertTransaction({
+          mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+          amount: '56000.00',
+          feeAmount: '1500.00',
+          status: 'SUCCESS',
+          idempotencyKey: 'hist-oct-2',
+          executedAt: new Date('2026-10-25T05:15:00.000+07:00'),
+        });
+        // One FAILED in Dec 2026 -> omitted from amountHistory, present in recentTransactions with failureCode
+        subsStore.insertTransaction({
+          mandateId: fixtures.mandates.mDimasSpotify.mandateId,
+          amount: '56000.00',
+          feeAmount: '1500.00',
+          status: 'FAILED',
+          responseCode: '422',
+          failureReason: 'Account balance is insufficient for this debit',
+          failureCode: 'INSUFFICIENT_BALANCE',
+          idempotencyKey: 'hist-dec-fail',
+          executedAt: new Date('2026-12-02T05:15:00.000+07:00'),
+        });
+
+        const detail = await request(app)
+          .get(`/api/v1/subscriptions/${fixtures.mandates.mDimasSpotify.mandateId}`)
+          .set('Authorization', `Bearer ${dimasToken}`);
+
+        expect(detail.status).toBe(200);
+        expect(detail.body.data.mandateNumber).toMatch(/^MDT-\d{8}-\d{4,}$/);
+        expect(detail.body.data.amountHistory).toEqual([
+          { month: '2026-10', amount: '56000.00' },
+          { month: '2026-11', amount: '54990.00' },
+        ]);
+        const failTx = detail.body.data.recentTransactions.find(
+          (t: { idempotencyKey: string }) => t.idempotencyKey === 'hist-dec-fail'
+        );
+        expect(failTx.failureCode).toBe('INSUFFICIENT_BALANCE');
+        expect(failTx.referenceNumber).toMatch(/^SPOTIFY-PREM-20261202-\d{4,}$/);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('BE-13: creates, lists, soft-cancels manual reminders (including MAINTENANCE billers) and auto-cancels on registerMandate', async () => {
+      // Allow MAINTENANCE biller
+      const created = await request(app)
+        .post('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          billerId: fixtures.billers.maintBiller.billerId,
+          customerRefNumber: 'dimas.aditya@gmail.com',
+          dueDay: 18,
+        });
+      expect(created.status).toBe(201);
+      expect(created.body.data).toMatchObject({
+        billerCode: 'VIDIO_PREM',
+        dueDay: 18,
+        status: 'ACTIVE',
+      });
+      const reminderId = created.body.data.reminderId as number;
+
+      // Duplicate -> 409 MANUAL_REMINDER_ALREADY_EXISTS
+      const dupReminder = await request(app)
+        .post('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          billerId: fixtures.billers.maintBiller.billerId,
+          customerRefNumber: 'dimas.aditya@gmail.com',
+          dueDay: 18,
+        });
+      assertStandardErrorEnvelope(dupReminder, 409, 'MANUAL_REMINDER_ALREADY_EXISTS');
+
+      // Existing mandate -> 409 MANDATE_ALREADY_EXISTS
+      const dupMandate = await request(app)
+        .post('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          billerId: fixtures.billers.spotify.billerId,
+          customerRefNumber: 'dimas.aditya@gmail.com',
+          dueDay: 25,
+        });
+      assertStandardErrorEnvelope(dupMandate, 409, 'MANDATE_ALREADY_EXISTS');
+
+      // Regex mismatch -> 400 VALIDATION_ERROR
+      const badRef = await request(app)
+        .post('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          billerId: fixtures.billers.pln.billerId,
+          customerRefNumber: 'abc',
+          dueDay: 20,
+        });
+      assertStandardErrorEnvelope(badRef, 400, 'VALIDATION_ERROR');
+
+      // GET before /:mandateId works cleanly
+      const listRes = await request(app)
+        .get('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data).toHaveLength(1);
+      expect(listRes.body.data[0].reminderId).toBe(reminderId);
+
+      // Foreign DELETE -> 404 MANUAL_REMINDER_NOT_FOUND
+      const foreignDel = await request(app)
+        .delete(`/api/v1/subscriptions/manual-reminders/${reminderId}`)
+        .set('Authorization', `Bearer ${ratnaToken}`);
+      assertStandardErrorEnvelope(foreignDel, 404, 'MANUAL_REMINDER_NOT_FOUND');
+
+      // Owner DELETE -> 200 CANCELLED
+      const delRes = await request(app)
+        .delete(`/api/v1/subscriptions/manual-reminders/${reminderId}`)
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(delRes.status).toBe(200);
+      expect(delRes.body.data.status).toBe('CANCELLED');
+
+      // Also verify auto-cancel on mandate registration for PLN
+      const plnReminder = await request(app)
+        .post('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          billerId: fixtures.billers.pln.billerId,
+          customerRefNumber: '512345678901',
+          dueDay: 20,
+        });
+      expect(plnReminder.status).toBe(201);
+
+      const bio = await getSignedBiometricAuth(
+        dimasToken,
+        'device-rsa-dimas-001',
+        rsaKeyPair.privateKeyPem
+      );
+      const regRes = await request(app)
+        .post('/api/v1/subscriptions')
+        .set('Authorization', `Bearer ${dimasToken}`)
+        .send({
+          accountId: fixtures.accounts.dimasActiveAcc.accountId,
+          billerId: fixtures.billers.pln.billerId,
+          customerRefNumber: '512345678901',
+          billingCycleDay: 20,
+          biometricAuth: bio,
+        });
+      expect(regRes.status).toBe(201);
+      // BE-06 / KI #15: DYNAMIC mandate initial lastDetectedAmount comes from inquiry (not 0.00)
+      expect(regRes.body.data.lastDetectedAmount).toBe('1850000.00');
+
+      const afterList = await request(app)
+        .get('/api/v1/subscriptions/manual-reminders')
+        .set('Authorization', `Bearer ${dimasToken}`);
+      expect(afterList.body.data).toHaveLength(0);
     });
   });
 });

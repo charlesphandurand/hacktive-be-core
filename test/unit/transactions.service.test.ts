@@ -3,6 +3,7 @@ import path from 'path';
 import axios from 'axios';
 import { Request, Response } from 'express';
 import { AppError, ServiceUnavailableError } from '../../lib/errors';
+import { formatReferenceNumber } from '../../lib/formatters';
 import { errorHandler } from '../../lib/middleware/error-handler';
 import { Money } from '../../lib/money';
 import { TransactionStatus } from '../../src/transactions/transactions.model';
@@ -829,6 +830,75 @@ describe('MOD-06/07 Transactions, Direct Debit Engine & Retry Queue — Unit Tes
       expect(envKeys.has('transactionId')).toBe(true);
       expect(envKeys.has('cifNumber')).toBe(true);
       expect(envKeys.has('accountNumber')).toBe(true);
+    });
+
+    it('BE-10, BE-06 & KI #17 (unit): sets referenceNumber/failureCode, clears priceHike on SUCCESS, and allows re-run after FAILED', async () => {
+      const service = loadTransactionsServiceInstance();
+
+      // 1. Insufficient balance -> failureCode = INSUFFICIENT_BALANCE & metadata has failureCode
+      const lowBalResult = await service.executeMandateDebit({
+        mandateId: fixtures.ratnaLowBalMandate.mandateId,
+        idempotencyKey: 'unit-fail-lowbal-1',
+      });
+      expect(lowBalResult.status).toBe('FAILED');
+      expect((lowBalResult as unknown as Record<string, unknown>).failureCode).toBe(
+        'INSUFFICIENT_BALANCE'
+      );
+      expect((lowBalResult as unknown as Record<string, unknown>).referenceNumber).toMatch(
+        /^SPOTIFY-PREM-\d{8}-\d{4,}$/
+      );
+      const failNotif = txStore.notifications.find((n) => n.eventType === 'DEBIT_FAILED');
+      expect(JSON.parse(failNotif?.metadataJson || '{}').failureCode).toBe('INSUFFICIENT_BALANCE');
+
+      // 2. KNOWN-ISSUES #17: Top up account and re-run SAME idempotencyKey -> retries cleanly and succeeds with failureCode=null
+      txStore.saveAccount({
+        accountId: fixtures.ratnaLowBalAccount.accountId,
+        balance: '5000000.00',
+      });
+      const rerunOk = await service.executeMandateDebit({
+        mandateId: fixtures.ratnaLowBalMandate.mandateId,
+        idempotencyKey: 'unit-fail-lowbal-1',
+      });
+      expect(rerunOk.status).toBe('SUCCESS');
+      expect((rerunOk as unknown as Record<string, unknown>).failureCode).toBeNull();
+      expect(rerunOk.retryCount).toBe(1);
+
+      // 3. BE-06: Successful debit clears priceHikeAmount & priceHikeDetectedAt on mandate
+      txStore.saveMandate({
+        mandateId: fixtures.dimasSpotifyMandate.mandateId,
+        lastDetectedAmount: '40000.00',
+        priceHikeAmount: '54990.00',
+        priceHikeDetectedAt: new Date('2026-12-10T03:00:00.000Z'),
+      });
+      await service.executeMandateDebit({
+        mandateId: fixtures.dimasSpotifyMandate.mandateId,
+        idempotencyKey: 'unit-clear-hike-1',
+      });
+      const updatedMandate = txStore.mandates.find(
+        (m) => m.mandateId === fixtures.dimasSpotifyMandate.mandateId
+      )!;
+      expect(updatedMandate.priceHikeAmount).toBeNull();
+      expect(updatedMandate.priceHikeDetectedAt).toBeNull();
+
+      // 4. PARTNER_TIMEOUT -> RETRY_QUEUE with PARTNER_TIMEOUT, then MAX_RETRY_EXCEEDED on 3rd retry
+      mockDirectApiClient.setChargeBehavior(async () => {
+        throw new ServiceUnavailableError('PARTNER_TIMEOUT', 'Timed out');
+      });
+      const queued = await service.executeMandateDebit({
+        mandateId: fixtures.dimasNetflixMandate.mandateId,
+        idempotencyKey: 'unit-timeout-maxretry',
+      });
+      expect(queued.status).toBe('RETRY_QUEUE');
+      expect((queued as unknown as Record<string, unknown>).failureCode).toBe('PARTNER_TIMEOUT');
+      txStore.saveTransaction({ transactionId: queued.transactionId, retryCount: 2 });
+      const maxed = await service.retryTransaction(queued.transactionId);
+      expect(maxed.status).toBe('FAILED');
+      expect((maxed as unknown as Record<string, unknown>).failureCode).toBe('MAX_RETRY_EXCEEDED');
+
+      // 5. Pure referenceNumber formatter check
+      expect(formatReferenceNumber('PLN_POST', 42, '2026-11-20T05:15:00.000+07:00')).toBe(
+        'PLN-POST-20261120-0042'
+      );
     });
   });
 });

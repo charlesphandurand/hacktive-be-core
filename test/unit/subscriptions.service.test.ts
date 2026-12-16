@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { Request, Response } from 'express';
+import { formatMandateNumber } from '../../lib/formatters';
 import { Decimal, Money } from '../../lib/money';
 import { errorHandler } from '../../lib/middleware/error-handler';
 import { decimalTransformer, oracleBooleanTransformer } from '../../lib/oracle-transformers';
@@ -625,17 +626,26 @@ describe('MOD-04 Subscriptions & Biometric Mandate Hub — Unit Tests (Jest)', (
       );
 
       expect(subsFolder).toBeDefined();
-      expect(subsFolder.item).toHaveLength(5);
+      expect(subsFolder.item.length).toBeGreaterThanOrEqual(9);
 
       const serialized = JSON.stringify(subsFolder);
       expect(serialized).toContain('/api/v1/subscriptions');
       expect(serialized).toContain('/calendar');
       expect(serialized).toContain('/status');
+      expect(serialized).toContain('/price-hike/acknowledge');
+      expect(serialized).toContain('/manual-reminders');
       expect(serialized).toContain('{{customerAccessToken}}');
 
       for (const item of subsFolder.item) {
         expect(item.event?.[0]?.listen).toBe('test');
       }
+    });
+
+    it('BE-10 (unit): formatMandateNumber preserves WIB date across midnight UTC boundary', () => {
+      // 2026-12-01 23:30 WIB == 2026-12-01 16:30 UTC; 2026-12-02 01:00 WIB == 2026-12-01 18:00 UTC
+      expect(formatMandateNumber(7, '2026-12-01T16:30:00.000Z')).toBe('MDT-20261201-0007');
+      expect(formatMandateNumber(7, '2026-12-01T18:00:00.000Z')).toBe('MDT-20261202-0007');
+      expect(formatMandateNumber(12345, '2026-12-02T03:00:00.000Z')).toBe('MDT-20261202-12345');
     });
   });
 });

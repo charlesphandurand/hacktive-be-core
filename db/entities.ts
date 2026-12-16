@@ -11,7 +11,7 @@ import {
   NotificationPreferenceEntity,
   UserDeviceTokenEntity,
 } from '../src/notifications/notifications.model';
-import { SubscriptionMandateEntity } from '../src/subscriptions/subscriptions.model';
+import { ManualReminderEntity, SubscriptionMandateEntity } from '../src/subscriptions/subscriptions.model';
 import { TransactionLogEntity } from '../src/transactions/transactions.model';
 
 export {
@@ -22,6 +22,7 @@ export {
   AccountEntity,
   BillerEntity,
   SubscriptionMandateEntity,
+  ManualReminderEntity,
   NotificationPreferenceEntity,
   NotificationEntity,
   UserDeviceTokenEntity,
@@ -36,6 +37,7 @@ export const ALL_ENTITIES = [
   AccountEntity,
   BillerEntity,
   SubscriptionMandateEntity,
+  ManualReminderEntity,
   NotificationPreferenceEntity,
   NotificationEntity,
   UserDeviceTokenEntity,

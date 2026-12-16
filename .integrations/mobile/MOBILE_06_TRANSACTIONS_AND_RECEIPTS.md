@@ -43,6 +43,8 @@ Paginated auto-debit history sorted newest-first (`executedAt DESC, transactionI
         "status": "SUCCESS",
         "responseCode": "200",
         "failureReason": null,
+        "failureCode": null,
+        "referenceNumber": "SPOTIFY-PREM-20261225-0101",
         "retryCount": 0,
         "idempotencyKey": "subsync-m1-2026-12",
         "executedAt": "2026-12-25T05:15:02.000Z"
@@ -99,6 +101,17 @@ export interface TransactionDTO {
   status: TransactionStatus;
   responseCode: string | null;
   failureReason: string | null;
+  failureCode:
+    | 'INSUFFICIENT_BALANCE'
+    | 'ACCOUNT_NOT_ELIGIBLE'
+    | 'PARTNER_TIMEOUT'
+    | 'PARTNER_UNAVAILABLE'
+    | 'PARTNER_REJECTED'
+    | 'BILLER_IN_MAINTENANCE'
+    | 'MAX_RETRY_EXCEEDED'
+    | 'UNKNOWN'
+    | null;
+  referenceNumber: string;
   retryCount: number;
   idempotencyKey: string;
   executedAt: string;
