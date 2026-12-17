@@ -555,29 +555,7 @@ export async function runSeed(): Promise<void> {
     // Transaksi contoh lama (#23) dihapus: riwayat 6 bulan Spotify sudah dibuat saveHistoricalSuccess().
     await txRepo.delete({ idempotencyKey: 'seed-subsync-m1-2026-11' });
 
-    let plnRetryTx = await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m3-2026-11' } });
-    if (!plnRetryTx) {
-      plnRetryTx = await txRepo.save(
-        txRepo.create({
-          mandateId: mPln.mandateId,
-          amount: Money.from('1850000.00'),
-          feeAmount: Money.from('2500.00'),
-          totalDebited: Money.add('1850000.00', '2500.00'),
-          status: 'RETRY_QUEUE',
-          responseCode: '504',
-          failureReason: 'Partner Direct API Gateway Timeout',
-          failureCode: 'PARTNER_TIMEOUT',
-          retryCount: 1,
-          idempotencyKey: 'seed-subsync-m3-2026-11',
-          executedAt: daysAgo(1),
-        })
-      );
-    } else if (!plnRetryTx.failureCode) {
-      plnRetryTx.failureCode = 'PARTNER_TIMEOUT';
-      plnRetryTx = await txRepo.save(plnRetryTx);
-    }
-
-    // Relative 6-month history & current-month failed transaction (SEED.md §4)
+    // Relative 6-month history & current-month demo transactions (SEED.md §4)
     const currentMonthWib = getCurrentWibYearMonth();
     const saveHistoricalSuccess = async (
       mandate: SubscriptionMandateEntity,
@@ -616,6 +594,42 @@ export async function runSeed(): Promise<void> {
 
     for (let i = 3; i >= 1; i -= 1) {
       await saveHistoricalSuccess(mYoutube, -i, '59000.00', '1500.00', mYoutube.billingCycleDay);
+    }
+
+    // Kunci sama dengan buildMonthlyIdempotencyKey() di scheduler, supaya batch hari H
+    // memakai baris ini dan tidak membuat debet kedua (#26, pola sama dengan Netflix #24).
+    const plnRetryKey = `subsync-m${mPln.mandateId}-${currentMonthWib}`;
+    const plnRetryExecutedAt = wibDueTimestamp(currentMonthWib, mPln.billingCycleDay);
+
+    // Bersihkan baris lama dari seed sebelumnya (kunci format lama).
+    await txRepo.delete({ idempotencyKey: 'seed-subsync-m3-2026-11' });
+
+    let plnRetryTx = await txRepo.findOne({ where: { idempotencyKey: plnRetryKey } });
+    if (!plnRetryTx) {
+      plnRetryTx = await txRepo.save(
+        txRepo.create({
+          mandateId: mPln.mandateId,
+          amount: Money.from('1850000.00'),
+          feeAmount: Money.from('2500.00'),
+          totalDebited: Money.add('1850000.00', '2500.00'),
+          status: 'RETRY_QUEUE',
+          responseCode: '504',
+          failureReason: 'Partner Direct API Gateway Timeout',
+          failureCode: 'PARTNER_TIMEOUT',
+          retryCount: 1,
+          idempotencyKey: plnRetryKey,
+          executedAt: plnRetryExecutedAt,
+        })
+      );
+    } else {
+      // Pulihkan kondisi demo bila sempat berubah saat gladi (sama seperti Netflix #24).
+      plnRetryTx.status = 'RETRY_QUEUE';
+      plnRetryTx.responseCode = '504';
+      plnRetryTx.failureReason = 'Partner Direct API Gateway Timeout';
+      plnRetryTx.failureCode = 'PARTNER_TIMEOUT';
+      plnRetryTx.retryCount = 1;
+      plnRetryTx.executedAt = plnRetryExecutedAt;
+      plnRetryTx = await txRepo.save(plnRetryTx);
     }
 
     // Kunci sama dengan buildMonthlyIdempotencyKey() di scheduler, supaya batch hari H memakai baris ini (#24).
@@ -696,7 +710,12 @@ export async function runSeed(): Promise<void> {
       await notificationRepo.save(existingCustM2Notif);
     }
 
-    if (!(await notificationRepo.findOne({ where: { dedupKey: 'seed-ntf-admin-tx2-2026-11' } }))) {
+    const existingAdminRetryNotif = await notificationRepo.findOne({
+      where: { dedupKey: 'seed-ntf-admin-tx2-2026-11' },
+    });
+    const adminRetryBody = `Transaction #${plnRetryTx.transactionId} for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.`;
+    const adminRetryRefId = String(plnRetryTx.transactionId);
+    if (!existingAdminRetryNotif) {
       await notificationRepo.save(
         notificationRepo.create({
           userId: null,
@@ -704,9 +723,9 @@ export async function runSeed(): Promise<void> {
           category: 'OPERATIONS',
           eventType: 'RETRY_QUEUE_ALERT',
           title: 'Direct API Timeout Queued for Retry',
-          body: `Transaction #${plnRetryTx.transactionId} for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.`,
+          body: adminRetryBody,
           referenceType: 'TRANSACTION',
-          referenceId: String(plnRetryTx.transactionId),
+          referenceId: adminRetryRefId,
           metadataJson: JSON.stringify({
             responseCode: '504',
             billerCode: 'PLN_POST',
@@ -719,6 +738,10 @@ export async function runSeed(): Promise<void> {
           dedupKey: 'seed-ntf-admin-tx2-2026-11',
         })
       );
+    } else {
+      existingAdminRetryNotif.body = adminRetryBody;
+      existingAdminRetryNotif.referenceId = adminRetryRefId;
+      await notificationRepo.save(existingAdminRetryNotif);
     }
 
     // Demo Indonesian notifications (SEED.md §5)
@@ -870,7 +893,10 @@ export async function runSeed(): Promise<void> {
             deliveryStatus: 'SENT',
           })
         );
-      } else if (ntf.dedupKey === 'seed-ntf-dimas-failed-netflix') {
+      } else if (
+        ntf.dedupKey === 'seed-ntf-dimas-failed-netflix' ||
+        ntf.dedupKey === 'seed-ntf-ratna-retry-pln'
+      ) {
         existingNtf.referenceId = ntf.referenceId;
         existingNtf.metadataJson = ntf.metadataJson;
         await notificationRepo.save(existingNtf);

@@ -750,12 +750,9 @@ VALUES (1, 1, 2, 'dimas.aditya@gmail.com', 28, 'BIO-TOK-456789-QA2', 'Y', 'ACTIV
 INSERT INTO SUBSCRIPTION_MANDATES (user_id, account_id, biller_id, customer_ref_number, billing_cycle_day, biometric_token, is_biometric_verified, status, last_detected_amount)
 VALUES (2, 2, 3, '512345678901', 20, 'BIO-TOK-112233-MM1', 'Y', 'ACTIVE', 1850000.00);
 
--- SEED DATA: TRANSACTION_LOGS (Sample history + retry queue for Ops/Biz testing)
-INSERT INTO TRANSACTION_LOGS (mandate_id, amount, fee_amount, total_debited, status, response_code, failure_reason, retry_count, idempotency_key, executed_at)
-VALUES (1, 54990.00, 1500.00, 56490.00, 'SUCCESS', '200', NULL, 0, 'seed-subsync-m1-2026-11', SYSTIMESTAMP - INTERVAL '7' DAY);
-
-INSERT INTO TRANSACTION_LOGS (mandate_id, amount, fee_amount, total_debited, status, response_code, failure_reason, retry_count, idempotency_key, executed_at)
-VALUES (3, 1850000.00, 2500.00, 1852500.00, 'RETRY_QUEUE', '504', 'Partner Direct API Gateway Timeout', 1, 'seed-subsync-m3-2026-11', SYSTIMESTAMP - INTERVAL '1' DAY);
+-- SEED DATA: TRANSACTION_LOGS (Sample retry queue matching scheduler monthly idempotency key)
+INSERT INTO TRANSACTION_LOGS (mandate_id, amount, fee_amount, total_debited, status, response_code, failure_reason, failure_code, retry_count, idempotency_key, executed_at)
+VALUES (3, 1850000.00, 2500.00, 1852500.00, 'RETRY_QUEUE', '504', 'Partner Direct API Gateway Timeout', 'PARTNER_TIMEOUT', 1, 'subsync-m3-2026-12', TO_TIMESTAMP_TZ('2026-12-20 05:15:00 +07:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM'));
 
 COMMIT;
 ```
