@@ -455,7 +455,10 @@ describe('MOD-05 Notifications Hub & Smart Alerts — HTTP Integration Tests (Su
         estimatedAmount: '186000.00',
         bniFee: '2000.00',
         totalEstimated: '188000.00',
+        daysBefore: 3,
         actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        billerName: 'Netflix Standard',
+        dueDate: '2026-12-28',
       });
 
       const nanParam = await request(app)

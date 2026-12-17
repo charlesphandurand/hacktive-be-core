@@ -27,8 +27,8 @@ adminSchedulerRouter.post("/run-debits", requireAdminRole("ADMIN_OPS", "SUPER_AD
 let scheduledTasks: ScheduledTask[] = [];
 
 /**
- * Registers daily Asia/Jakarta cron jobs (05:00 reminders, 05:15 debits) when enabled
- * outside of Jest test execution.
+ * Registers daily Asia/Jakarta cron jobs (05:00 reminders, 05:15 debits, 05:30 retry queue)
+ * when enabled outside of Jest test execution.
  */
 export function startSchedulerCronJobs(): void {
   if (process.env.NODE_ENV === "test" || process.env.SCHEDULER_ENABLED !== "true") {
@@ -65,6 +65,18 @@ export function startSchedulerCronJobs(): void {
     { timezone },
   );
 
+  const retryTask = cron.schedule(
+    "30 5 * * *",
+    () => {
+      void schedulerService.runRetryQueueBatch().catch((err) => {
+        logger.error("Cron DAILY_RETRY_QUEUE failed", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    },
+    { timezone },
+  );
+
   // Every minute: reactivate MAINTENANCE billers whose scheduled REACTIVATE_AT has passed.
   const billersService = new BillersService();
   let nextYear = () => {
@@ -93,10 +105,10 @@ export function startSchedulerCronJobs(): void {
     { timezone },
   );
 
-  scheduledTasks = [reminderTask, debitTask, reactivateTask];
+  scheduledTasks = [reminderTask, debitTask, retryTask, reactivateTask];
   logger.info("Scheduler cron jobs registered", {
     timezone,
-    jobs: ["0 5 * * *", "15 5 * * *", "* * * * * (biller reactivation)"],
+    jobs: ["0 5 * * *", "15 5 * * *", "30 5 * * *", "* * * * * (biller reactivation)"],
   });
 }
 

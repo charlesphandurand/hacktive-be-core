@@ -82,6 +82,7 @@ interface BuildReminderInput {
   isEnabled: boolean;
   alertOnPriceHike: boolean;
   businessDateWib: string;
+  dueDate: string;
 }
 
 interface NotificationsServiceContract {
@@ -213,6 +214,7 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: false,
         alertOnPriceHike: true,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-06',
       });
       expect(skippedPayload).toBeNull();
 
@@ -245,6 +247,7 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: true,
         alertOnPriceHike: false,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-06',
       });
 
       expect(payload).not.toBeNull();
@@ -268,10 +271,15 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: true,
         alertOnPriceHike: true,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-06',
       });
 
       expect(payload).not.toBeNull();
       expect(payload!.eventType).toBe('PRICE_HIKE_ALERT');
+      expect(payload!.title).toBe('Tarif Telkom IndiHome naik');
+      expect(payload!.body).toBe(
+        'Tagihan bulan ini lebih tinggi dari biasanya. Cek rinciannya sebelum didebet.'
+      );
       expect(payload!.category).toBe('SUBSCRIPTION');
       expect(payload!.referenceType).toBe('MANDATE');
       expect(payload!.channel).toBe('BOTH');
@@ -282,6 +290,8 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         totalEstimated: '127000.00',
         daysBefore: 3,
         actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        billerName: 'Telkom IndiHome',
+        dueDate: '2026-12-06',
       });
     });
 
@@ -300,6 +310,7 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: true,
         alertOnPriceHike: true,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-06',
       });
       expect((exactTie!.metadata?.flags as Record<string, unknown>).balanceSufficient).toBe(true);
 
@@ -315,6 +326,7 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: true,
         alertOnPriceHike: true,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-06',
       });
       expect((oneCentShort!.metadata?.flags as Record<string, unknown>).balanceSufficient).toBe(false);
     });
@@ -334,6 +346,7 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         isEnabled: true,
         alertOnPriceHike: true,
         businessDateWib: '2026-12-03',
+        dueDate: '2026-12-08',
       });
 
       expect(payload).not.toBeNull();
@@ -870,6 +883,67 @@ describe('MOD-05 Notifications Hub & Smart Anomaly Alerts — Unit Tests (Jest)'
         deviceName: 'Pixel 9',
       });
       expect(result.isActive).toBe(true);
+    });
+
+    it('KI #18 & Item 7b (unit): builds Indonesian reminder copy without raw nominal and sets ttl=86400 for MANDATE_REMINDER', async () => {
+      const service = loadNotificationsServiceInstance();
+
+      const h3Payload = service.buildReminderPayload({
+        userId: fixtures.dimas.userId,
+        mandateId: 11,
+        billerDisplayName: 'Spotify Premium',
+        previousAmount: '54990.00',
+        upcomingAmount: '54990.00',
+        bniFee: '1500.00',
+        accountBalance: '500000.00',
+        daysBefore: 3,
+        isEnabled: true,
+        alertOnPriceHike: true,
+        businessDateWib: '2026-12-22',
+        dueDate: '2026-12-25',
+      });
+      expect(h3Payload!.title).toBe('Pengingat debet: Spotify Premium');
+      expect(h3Payload!.body).toBe(
+        'Autodebet Spotify Premium dijalankan 3 hari lagi. Pastikan saldo cukup, ya.'
+      );
+      expect(h3Payload!.body).not.toContain('56490');
+      expect(h3Payload!.metadata).toMatchObject({
+        billerName: 'Spotify Premium',
+        dueDate: '2026-12-25',
+        totalEstimated: '56490.00',
+      });
+
+      const h1Payload = service.buildReminderPayload({
+        userId: fixtures.dimas.userId,
+        mandateId: 11,
+        billerDisplayName: 'Spotify Premium',
+        previousAmount: '54990.00',
+        upcomingAmount: '54990.00',
+        bniFee: '1500.00',
+        accountBalance: '500000.00',
+        daysBefore: 1,
+        isEnabled: true,
+        alertOnPriceHike: true,
+        businessDateWib: '2026-12-24',
+        dueDate: '2026-12-25',
+      });
+      expect(h1Payload!.body).toBe(
+        'Autodebet Spotify Premium dijalankan besok. Pastikan saldo cukup, ya.'
+      );
+
+      await service.send(h3Payload!);
+      await service.send({
+        userId: fixtures.dimas.userId,
+        category: 'TRANSACTION',
+        eventType: 'DEBIT_SUCCESS',
+        title: 'Spotify Premium berhasil didebet',
+        body: 'Pembayaran bulan ini berhasil. Struk tersedia di aplikasi.',
+        channel: 'BOTH',
+      });
+
+      expect(mockPushNotifier.sentBatches).toHaveLength(2);
+      expect(mockPushNotifier.sentBatches[0][0].ttl).toBe(86400);
+      expect(mockPushNotifier.sentBatches[1][0].ttl).toBeUndefined();
     });
   });
 });

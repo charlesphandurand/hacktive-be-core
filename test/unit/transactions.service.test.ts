@@ -900,5 +900,63 @@ describe('MOD-06/07 Transactions, Direct Debit Engine & Retry Queue — Unit Tes
         'PLN-POST-20261120-0042'
       );
     });
+
+    it('KI #18 (unit): emits Indonesian DEBIT_SUCCESS and DEBIT_FAILED customer notifications with billerName and zero-debit reassurance', async () => {
+      const service = loadTransactionsServiceInstance();
+
+      // DEBIT_FAILED: INSUFFICIENT_BALANCE
+      await service.executeMandateDebit({
+        mandateId: fixtures.ratnaLowBalMandate.mandateId,
+        idempotencyKey: 'ki18-fail-lowbal',
+      });
+      const lowBalNotif = txStore.notifications[txStore.notifications.length - 1];
+      expect(lowBalNotif.eventType).toBe('DEBIT_FAILED');
+      expect(lowBalNotif.title).toBe('Spotify Premium gagal didebet');
+      expect(lowBalNotif.body).toBe('Saldo tidak cukup. Tidak ada dana yang terpotong.');
+      expect(JSON.parse(lowBalNotif.metadataJson || '{}').billerName).toBe('Spotify Premium');
+
+      // DEBIT_FAILED: PARTNER_REJECTED
+      mockDirectApiClient.setChargeBehavior(async () => {
+        throw new AppError(400, 'PARTNER_CHARGE_REJECTED', 'Rejected by partner');
+      });
+      await service.executeMandateDebit({
+        mandateId: fixtures.dimasSpotifyMandate.mandateId,
+        idempotencyKey: 'ki18-fail-rejected',
+      });
+      const rejectedNotif = txStore.notifications[txStore.notifications.length - 1];
+      expect(rejectedNotif.title).toBe('Spotify Premium gagal didebet');
+      expect(rejectedNotif.body).toBe('Tagihan ditolak oleh mitra. Tidak ada dana yang terpotong.');
+
+      // DEBIT_FAILED: MAX_RETRY_EXCEEDED
+      mockDirectApiClient.setChargeBehavior(async () => {
+        throw new ServiceUnavailableError('PARTNER_TIMEOUT', 'Timed out');
+      });
+      const queued = await service.executeMandateDebit({
+        mandateId: fixtures.dimasNetflixMandate.mandateId,
+        idempotencyKey: 'ki18-fail-maxretry',
+      });
+      txStore.saveTransaction({ transactionId: queued.transactionId, retryCount: 2 });
+      await service.retryTransaction(queued.transactionId);
+      const maxRetryNotif = txStore.notifications[txStore.notifications.length - 1];
+      expect(maxRetryNotif.title).toBe('Netflix Standard gagal didebet');
+      expect(maxRetryNotif.body).toBe(
+        'Percobaan ulang sudah mencapai batas. Tidak ada dana yang terpotong.'
+      );
+      expect(JSON.parse(maxRetryNotif.metadataJson || '{}').billerName).toBe('Netflix Standard');
+
+      // DEBIT_SUCCESS
+      mockDirectApiClient.reset();
+      await service.executeMandateDebit({
+        mandateId: fixtures.dimasSpotifyMandate.mandateId,
+        idempotencyKey: 'ki18-success-spotify',
+      });
+      const successNotif = txStore.notifications[txStore.notifications.length - 1];
+      expect(successNotif.eventType).toBe('DEBIT_SUCCESS');
+      expect(successNotif.title).toBe('Spotify Premium berhasil didebet');
+      expect(successNotif.body).toBe(
+        'Pembayaran bulan ini berhasil. Struk tersedia di aplikasi.'
+      );
+      expect(JSON.parse(successNotif.metadataJson || '{}').billerName).toBe('Spotify Premium');
+    });
   });
 });

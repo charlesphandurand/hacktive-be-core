@@ -154,15 +154,17 @@ export class NotificationsService {
     const hikeEval = this.evaluatePriceHike(previousDec, upcomingDec);
     const priceHikeDetected = input.alertOnPriceHike && hikeEval.isPriceHike;
     const balanceSufficient = Money.gte(balanceDec, totalDec);
+    const name = input.billerDisplayName;
+    const when = input.daysBefore === 1 ? 'besok' : `${input.daysBefore} hari lagi`;
 
     return {
       userId: input.userId,
       category: 'SUBSCRIPTION',
       eventType: priceHikeDetected ? 'PRICE_HIKE_ALERT' : 'MANDATE_REMINDER',
-      title: priceHikeDetected
-        ? `Price Hike Alert: ${input.billerDisplayName}`
-        : `Upcoming Auto-Debit: ${input.billerDisplayName}`,
-      body: `Rp ${Money.toFixed2(totalDec)} will be debited in ${input.daysBefore} days for ${input.billerDisplayName}.`,
+      title: priceHikeDetected ? `Tarif ${name} naik` : `Pengingat debet: ${name}`,
+      body: priceHikeDetected
+        ? 'Tagihan bulan ini lebih tinggi dari biasanya. Cek rinciannya sebelum didebet.'
+        : `Autodebet ${name} dijalankan ${when}. Pastikan saldo cukup, ya.`,
       referenceType: 'MANDATE',
       referenceId: String(input.mandateId),
       channel: 'BOTH',
@@ -177,6 +179,8 @@ export class NotificationsService {
         totalEstimated: Money.toFixed2(totalDec),
         daysBefore: input.daysBefore,
         actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        billerName: name,
+        dueDate: input.dueDate,
       },
     };
   }
@@ -269,6 +273,7 @@ export class NotificationsService {
       priority: 'high',
       channelId,
       badge: unreadCount,
+      ...(saved.eventType === 'MANDATE_REMINDER' ? { ttl: 86400 } : {}),
       data: {
         notificationId: saved.notificationId,
         category: saved.category,

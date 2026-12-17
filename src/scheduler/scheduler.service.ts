@@ -19,6 +19,7 @@ import {
   DebitBatchSummaryDTO,
   isValidIsoCalendarDate,
   ReminderBatchSummaryDTO,
+  RetryBatchSummaryDTO,
   SchedulerJobName,
   SchedulerStatusDTO,
 } from './scheduler.model';
@@ -88,14 +89,16 @@ export function buildMonthlyIdempotencyKey(mandateId: number, targetDate: Date |
 }
 
 /**
- * Orchestrates Asia/Jakarta daily early-warning H-X notifications (05:00 WIB)
- * and automated Day-H direct debit runs (05:15 WIB) with in-process overlap locks.
+ * Orchestrates Asia/Jakarta daily early-warning H-X notifications (05:00 WIB),
+ * automated Day-H direct debit runs (05:15 WIB), and daily retry-queue sweeps (05:30 WIB)
+ * with in-process overlap locks.
  */
 export class SchedulerService {
   private readonly activeLocks = new Set<SchedulerJobName>();
   private readonly lastRuns: SchedulerStatusDTO['lastRuns'] = {
     DAILY_REMINDERS: null,
     DAILY_AUTO_DEBIT: null,
+    DAILY_RETRY_QUEUE: null,
   };
 
   constructor(
@@ -174,6 +177,7 @@ export class SchedulerService {
       lastRuns: {
         DAILY_REMINDERS: this.lastRuns.DAILY_REMINDERS,
         DAILY_AUTO_DEBIT: this.lastRuns.DAILY_AUTO_DEBIT,
+        DAILY_RETRY_QUEUE: this.lastRuns.DAILY_RETRY_QUEUE,
       },
     };
   }
@@ -286,6 +290,7 @@ export class SchedulerService {
             isEnabled,
             alertOnPriceHike,
             businessDateWib,
+            dueDate: dueDateWibStr,
           });
 
           if (payload) {
@@ -487,6 +492,27 @@ export class SchedulerService {
       return summary;
     } finally {
       this.activeLocks.delete('DAILY_AUTO_DEBIT');
+    }
+  }
+
+  /** Executes the 05:30 WIB daily sweep over eligible RETRY_QUEUE transactions. */
+  async runRetryQueueBatch(): Promise<RetryBatchSummaryDTO> {
+    this.acquireLock('DAILY_RETRY_QUEUE');
+
+    try {
+      const result = await this.transactionsService.processRetryQueue();
+      const summary: RetryBatchSummaryDTO = {
+        jobName: 'DAILY_RETRY_QUEUE',
+        processedCount: result.processedCount,
+        succeededCount: result.succeededCount,
+        requeuedCount: result.requeuedCount,
+        failedCount: result.failedCount,
+        executedAt: new Date().toISOString(),
+      };
+      this.lastRuns.DAILY_RETRY_QUEUE = summary;
+      return summary;
+    } finally {
+      this.activeLocks.delete('DAILY_RETRY_QUEUE');
     }
   }
 }

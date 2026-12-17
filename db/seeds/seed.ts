@@ -472,6 +472,14 @@ export async function runSeed(): Promise<void> {
           priceHikeAckAt: null,
         })
       );
+    } else {
+      // Pulihkan kondisi demo kenaikan tarif setiap kali seed dijalankan (#21).
+      mYoutube.status = 'ACTIVE';
+      mYoutube.lastDetectedAmount = Money.from('59000.00');
+      mYoutube.priceHikeAmount = Money.from('71000.00');
+      mYoutube.priceHikeDetectedAt = hoursAgo(3);
+      mYoutube.priceHikeAckAt = null;
+      mYoutube = await mandateRepo.save(mYoutube);
     }
 
     let mDimasIndi = await mandateRepo.findOne({
@@ -544,23 +552,8 @@ export async function runSeed(): Promise<void> {
     }
 
     // 9. Seed Sample Transaction Logs
-    if (!(await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m1-2026-11' } }))) {
-      await txRepo.save(
-        txRepo.create({
-          mandateId: mSpotify.mandateId,
-          amount: Money.from('54990.00'),
-          feeAmount: Money.from('1500.00'),
-          totalDebited: Money.add('54990.00', '1500.00'),
-          status: 'SUCCESS',
-          responseCode: '200',
-          failureReason: null,
-          failureCode: null,
-          retryCount: 0,
-          idempotencyKey: 'seed-subsync-m1-2026-11',
-          executedAt: daysAgo(7),
-        })
-      );
-    }
+    // Transaksi contoh lama (#23) dihapus: riwayat 6 bulan Spotify sudah dibuat saveHistoricalSuccess().
+    await txRepo.delete({ idempotencyKey: 'seed-subsync-m1-2026-11' });
 
     let plnRetryTx = await txRepo.findOne({ where: { idempotencyKey: 'seed-subsync-m3-2026-11' } });
     if (!plnRetryTx) {
@@ -625,7 +618,13 @@ export async function runSeed(): Promise<void> {
       await saveHistoricalSuccess(mYoutube, -i, '59000.00', '1500.00', mYoutube.billingCycleDay);
     }
 
-    const failedNetflixKey = `seed-failed-m${mNetflix.mandateId}-${currentMonthWib}`;
+    // Kunci sama dengan buildMonthlyIdempotencyKey() di scheduler, supaya batch hari H memakai baris ini (#24).
+    const failedNetflixKey = `subsync-m${mNetflix.mandateId}-${currentMonthWib}`;
+    const failedNetflixExecutedAt = wibDueTimestamp(currentMonthWib, mNetflix.billingCycleDay);
+
+    // Bersihkan baris lama dari seed sebelumnya (kunci format lama).
+    await txRepo.delete({ idempotencyKey: `seed-failed-m${mNetflix.mandateId}-${currentMonthWib}` });
+
     let failedNetflixTx = await txRepo.findOne({ where: { idempotencyKey: failedNetflixKey } });
     if (!failedNetflixTx) {
       failedNetflixTx = await txRepo.save(
@@ -640,29 +639,49 @@ export async function runSeed(): Promise<void> {
           failureCode: 'INSUFFICIENT_BALANCE',
           retryCount: 0,
           idempotencyKey: failedNetflixKey,
-          executedAt: daysAgo(2),
+          executedAt: failedNetflixExecutedAt,
         })
       );
+    } else {
+      // Pulihkan kondisi demo gagal debet Netflix jika sebelumnya sempat berubah saat gladi.
+      failedNetflixTx.status = 'FAILED';
+      failedNetflixTx.responseCode = '422';
+      failedNetflixTx.failureReason = 'Account balance is insufficient for this debit';
+      failedNetflixTx.failureCode = 'INSUFFICIENT_BALANCE';
+      failedNetflixTx.retryCount = 0;
+      failedNetflixTx.executedAt = failedNetflixExecutedAt;
+      failedNetflixTx = await txRepo.save(failedNetflixTx);
     }
 
     // 10. Seed General Notifications (Customer & Admin Inbox - Exclusive Arc)
-    if (!(await notificationRepo.findOne({ where: { dedupKey: 'seed-ntf-cust-m2-2026-11' } }))) {
+    const netflixDueDateStr = `${currentMonthWib}-${String(mNetflix.billingCycleDay).padStart(2, '0')}`;
+    const existingCustM2Notif = await notificationRepo.findOne({
+      where: { dedupKey: 'seed-ntf-cust-m2-2026-11' },
+    });
+    const custM2Title = 'Pengingat debet: Netflix Standard';
+    const custM2Body =
+      'Autodebet Netflix Standard dijalankan 3 hari lagi. Pastikan saldo cukup, ya.';
+    const custM2Metadata = JSON.stringify({
+      estimatedAmount: '186000.00',
+      bniFee: '2000.00',
+      totalEstimated: '188000.00',
+      daysBefore: 3,
+      actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+      billerName: 'Netflix Standard',
+      dueDate: netflixDueDateStr,
+    });
+    if (!existingCustM2Notif) {
       await notificationRepo.save(
         notificationRepo.create({
           userId: dimas.userId,
           adminId: null,
           category: 'SUBSCRIPTION',
           eventType: 'MANDATE_REMINDER',
-          title: 'Upcoming Auto-Debit: Netflix Standard',
-          body: 'Rp 186.000 will be debited in 3 days for Netflix Standard.',
+          title: custM2Title,
+          body: custM2Body,
           referenceType: 'MANDATE',
           referenceId: String(mNetflix.mandateId),
-          metadataJson: JSON.stringify({
-            estimatedAmount: '186000.00',
-            bniFee: '2000.00',
-            totalEstimated: '188000.00',
-            actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
-          }),
+          metadataJson: custM2Metadata,
           channel: 'BOTH',
           deliveryStatus: 'SENT',
           isRead: false,
@@ -670,6 +689,11 @@ export async function runSeed(): Promise<void> {
           dedupKey: 'seed-ntf-cust-m2-2026-11',
         })
       );
+    } else {
+      existingCustM2Notif.title = custM2Title;
+      existingCustM2Notif.body = custM2Body;
+      existingCustM2Notif.metadataJson = custM2Metadata;
+      await notificationRepo.save(existingCustM2Notif);
     }
 
     if (!(await notificationRepo.findOne({ where: { dedupKey: 'seed-ntf-admin-tx2-2026-11' } }))) {
@@ -836,7 +860,8 @@ export async function runSeed(): Promise<void> {
     ];
 
     for (const ntf of demoNotifications) {
-      if (!(await notificationRepo.findOne({ where: { dedupKey: ntf.dedupKey } }))) {
+      const existingNtf = await notificationRepo.findOne({ where: { dedupKey: ntf.dedupKey } });
+      if (!existingNtf) {
         await notificationRepo.save(
           notificationRepo.create({
             ...ntf,
@@ -845,6 +870,10 @@ export async function runSeed(): Promise<void> {
             deliveryStatus: 'SENT',
           })
         );
+      } else if (ntf.dedupKey === 'seed-ntf-dimas-failed-netflix') {
+        existingNtf.referenceId = ntf.referenceId;
+        existingNtf.metadataJson = ntf.metadataJson;
+        await notificationRepo.save(existingNtf);
       }
     }
   });

@@ -728,7 +728,7 @@ VALUES (2, 2, 'Y', 'Y');
 
 -- SEED DATA: NOTIFICATIONS (Sample Customer & Admin Inbox Entries)
 INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
-VALUES (1, NULL, 'SUBSCRIPTION', 'MANDATE_REMINDER', 'Upcoming Auto-Debit: Netflix Standard', 'Rp 186.000 will be debited in 3 days for Netflix Standard.', 'MANDATE', '2', '{"estimatedAmount":"186000.00","bniFee":"2000.00","totalEstimated":"188000.00","actions":["PAUSE_MANDATE","CANCEL_MANDATE"]}', 'BOTH', 'SENT', 'N', 'seed-ntf-cust-m2-2026-11');
+VALUES (1, NULL, 'SUBSCRIPTION', 'MANDATE_REMINDER', 'Pengingat debet: Netflix Standard', 'Autodebet Netflix Standard dijalankan 3 hari lagi. Pastikan saldo cukup, ya.', 'MANDATE', '2', '{"estimatedAmount":"186000.00","bniFee":"2000.00","totalEstimated":"188000.00","daysBefore":3,"actions":["PAUSE_MANDATE","CANCEL_MANDATE"],"billerName":"Netflix Standard","dueDate":"2026-12-28"}', 'BOTH', 'SENT', 'N', 'seed-ntf-cust-m2-2026-11');
 
 INSERT INTO NOTIFICATIONS (user_id, admin_id, category, event_type, title, body, reference_type, reference_id, metadata_json, channel, delivery_status, is_read, dedup_key)
 VALUES (NULL, 1, 'OPERATIONS', 'RETRY_QUEUE_ALERT', 'Direct API Timeout Queued for Retry', 'Transaction #2 for PLN Pascabayar timed out (504) and moved to RETRY_QUEUE.', 'TRANSACTION', '2', '{"responseCode":"504","billerCode":"PLN_POST","retryCount":1}', 'IN_APP', 'SENT', 'N', 'seed-ntf-admin-tx2-2026-11');

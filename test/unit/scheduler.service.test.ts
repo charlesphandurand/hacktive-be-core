@@ -58,9 +58,19 @@ interface DebitSummaryContract {
   totalBniFeeCollected: string;
 }
 
+interface RetryBatchSummaryContract {
+  jobName: string;
+  processedCount: number;
+  succeededCount: number;
+  requeuedCount: number;
+  failedCount: number;
+  executedAt: string;
+}
+
 interface SchedulerServiceContract {
   runReminderBatch(targetDate?: string): Promise<ReminderSummaryContract>;
   runDailyDebitBatch(targetDate?: string): Promise<DebitSummaryContract>;
+  runRetryQueueBatch(): Promise<RetryBatchSummaryContract>;
   getStatus(): {
     cronEnabled: boolean;
     timezone: string;
@@ -722,6 +732,69 @@ describe('MOD-06 Batch Scheduler & Auto-Debit Runner — Unit Tests (Jest)', () 
       const debitSummary = await service.runDailyDebitBatch('2026-12-25');
       expect(debitSummary.skippedAlreadySettled).toBe(1);
       expect(debitSummary.succeeded).toBe(0);
+    });
+
+    it('KI #18 & Item 6A (unit): emits Indonesian reminders with billerName/dueDate and runs DAILY_RETRY_QUEUE with overlap lock', async () => {
+      const mod = loadSchedulerModule();
+      const service = new mod.SchedulerService();
+
+      isolateSingleMandate(fixtures.dimasSpotifyMandate.mandateId);
+      await service.runReminderBatch('2026-12-22');
+
+      const reminderNotif = schStore.notifications.find(
+        (n) => n.eventType === 'MANDATE_REMINDER' && n.userId === fixtures.dimas.userId
+      );
+      expect(reminderNotif).toBeDefined();
+      expect(reminderNotif!.title).toBe('Pengingat debet: Spotify Premium');
+      expect(reminderNotif!.body).toBe(
+        'Autodebet Spotify Premium dijalankan 3 hari lagi. Pastikan saldo cukup, ya.'
+      );
+      expect(JSON.parse(reminderNotif!.metadataJson || '{}')).toMatchObject({
+        billerName: 'Spotify Premium',
+        dueDate: '2026-12-25',
+      });
+
+      schStore.saveTransaction({
+        mandateId: fixtures.dimasSpotifyMandate.mandateId,
+        amount: '54990.00',
+        feeAmount: '1500.00',
+        status: 'RETRY_QUEUE',
+        responseCode: '504',
+        failureReason: 'Timeout',
+        failureCode: 'PARTNER_TIMEOUT',
+        retryCount: 1,
+        idempotencyKey: 'unit-retry-cron-spotify',
+      });
+
+      let releaseRetry!: () => void;
+      const retryBarrier = new Promise<void>((resolve) => {
+        releaseRetry = resolve;
+      });
+      mockDirectApiClient.setChargeBehavior(async () => {
+        await retryBarrier;
+        return { responseCode: '200', partnerRef: 'DIRECT-RETRY-OK' };
+      });
+
+      const firstRetryRun = service.runRetryQueueBatch();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await expect(service.runRetryQueueBatch()).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'JOB_ALREADY_RUNNING',
+      });
+
+      releaseRetry();
+      const retrySummary = await firstRetryRun;
+      expect(retrySummary.jobName).toBe('DAILY_RETRY_QUEUE');
+      expect(retrySummary.processedCount).toBe(1);
+      expect(retrySummary.succeededCount).toBe(1);
+      expect(service.getStatus().activeLocks).toEqual([]);
+      expect(service.getStatus().lastRuns.DAILY_RETRY_QUEUE).toMatchObject({
+        jobName: 'DAILY_RETRY_QUEUE',
+        processedCount: 1,
+        succeededCount: 1,
+      });
     });
   });
 });
