@@ -1,0 +1,15 @@
+node_modules
+dist
+coverage
+.git
+.github
+.env
+.env.*
+.brainstorm
+.integrations
+.requirements
+deploy
+postman
+test
+*.md
+*.log

@@ -1,0 +1,94 @@
+services:
+  oracle-db:
+    image: container-registry.oracle.com/database/free:23.26.4.0-lite
+    container_name: subsync-oracle
+    restart: unless-stopped
+    shm_size: 768m
+    mem_limit: 2048m
+    memswap_limit: 3584m
+    cpus: 1.5
+    environment:
+      ORACLE_PWD: ${ORACLE_PWD}
+      TZ: Asia/Jakarta
+    ports:
+      # Loopback-only for SSH tunnel admin access; never expose on 0.0.0.0
+      - "127.0.0.1:1521:1521"
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "/opt/oracle/healthcheck.sh"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+    networks:
+      - subsync-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  core-be:
+    image: ghcr.io/ketutk/hacktive-be-core:latest
+    container_name: subsync-core-be
+    restart: unless-stopped
+    mem_limit: 320m
+    memswap_limit: 512m
+    cpus: 0.75
+    env_file:
+      - .env.production
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+    expose:
+      - "3000"
+    networks:
+      - subsync-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: subsync-nginx
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 128m
+    cpus: 0.25
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./certbot/www:/var/www/certbot:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+    depends_on:
+      core-be:
+        condition: service_healthy
+    networks:
+      - subsync-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Ephemeral container (0 MiB idle RAM) — invoked only on-demand / via cron
+  certbot:
+    image: certbot/certbot:latest
+    profiles: ["certbot"]
+    mem_limit: 128m
+    volumes:
+      - ./certbot/www:/var/www/certbot
+      - ./certbot/conf:/etc/letsencrypt
+
+volumes:
+  oracle_data:
+
+networks:
+  subsync-net:
+    driver: bridge

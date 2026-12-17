@@ -35,9 +35,9 @@ export const AppDataSource = new DataSource({
   ],
   migrationsTableName: 'TYPEORM_MIGRATIONS',
   extra: {
-    poolMin: 2,
-    poolMax: 10,
-    poolIncrement: 2,
+    poolMin: Number(process.env.ORACLE_POOL_MIN || 2),
+    poolMax: Number(process.env.ORACLE_POOL_MAX || 10),
+    poolIncrement: Number(process.env.ORACLE_POOL_INCREMENT || 2),
   },
 });
 
