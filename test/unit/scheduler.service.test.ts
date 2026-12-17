@@ -796,5 +796,97 @@ describe('MOD-06 Batch Scheduler & Auto-Debit Runner — Unit Tests (Jest)', () 
         succeededCount: 1,
       });
     });
+
+    it('KI #26 & Step 4 (unit): prevents double-debit across Day-H batch + 05:30 retry sweep for same-key RETRY_QUEUE and blocks different-key RETRY_QUEUE / PENDING in same WIB month', async () => {
+      const mod = loadSchedulerModule();
+      const service = new mod.SchedulerService();
+
+      // Part 1: Same-key RETRY_QUEUE (Scenario A: runDailyDebitBatch at 05:15 -> runRetryQueueBatch at 05:30)
+      isolateSingleMandate(fixtures.ratnaDynMandate.mandateId);
+      const ratnaStartBalance = schStore.accounts.find(
+        (a) => a.accountId === fixtures.ratnaAccount.accountId
+      )!.balance;
+      expect(Money.toFixed2(ratnaStartBalance)).toBe('5000000.00');
+
+      mockDirectApiClient.setInquiryBehavior(async () => ({
+        amount: '1850000.00',
+        customerName: 'RATNA SARI',
+        responseCode: '200',
+      }));
+
+      schStore.saveTransaction({
+        mandateId: fixtures.ratnaDynMandate.mandateId,
+        amount: '1850000.00',
+        feeAmount: '2500.00',
+        totalDebited: '1852500.00',
+        status: 'RETRY_QUEUE',
+        responseCode: '504',
+        failureReason: 'Partner Direct API Gateway Timeout',
+        failureCode: 'PARTNER_TIMEOUT',
+        retryCount: 1,
+        idempotencyKey: `subsync-m${fixtures.ratnaDynMandate.mandateId}-2026-12`,
+        executedAt: new Date('2026-12-25T05:15:00.000+07:00'),
+      });
+
+      const debitSummary = await service.runDailyDebitBatch('2026-12-25');
+      expect(debitSummary.succeeded).toBe(1);
+      expect(debitSummary.queuedForRetry).toBe(0);
+
+      const retrySummary = await service.runRetryQueueBatch();
+      expect(retrySummary.processedCount).toBe(0);
+
+      const ratnaDecTxs = schStore.transactions.filter(
+        (t) => t.mandateId === fixtures.ratnaDynMandate.mandateId
+      );
+      expect(ratnaDecTxs).toHaveLength(1);
+      expect(ratnaDecTxs[0].status).toBe('SUCCESS');
+
+      const ratnaEndBalance = schStore.accounts.find(
+        (a) => a.accountId === fixtures.ratnaAccount.accountId
+      )!.balance;
+      expect(Money.toFixed2(ratnaEndBalance)).toBe('3147500.00');
+
+      const ratnaSuccessNotifs = schStore.notifications.filter(
+        (n) => n.userId === fixtures.ratna.userId && n.eventType === 'DEBIT_SUCCESS'
+      );
+      expect(ratnaSuccessNotifs).toHaveLength(1);
+
+      // Part 2: General safeguard (Step 4) - different-key RETRY_QUEUE in same WIB month is skipped
+      schStore.transactions = [];
+      schStore.notifications = [];
+      schStore.saveTransaction({
+        mandateId: fixtures.ratnaDynMandate.mandateId,
+        amount: '1850000.00',
+        feeAmount: '2500.00',
+        totalDebited: '1852500.00',
+        status: 'RETRY_QUEUE',
+        responseCode: '504',
+        failureCode: 'PARTNER_TIMEOUT',
+        retryCount: 1,
+        idempotencyKey: `legacy-retry-m${fixtures.ratnaDynMandate.mandateId}-2026-12`,
+        executedAt: new Date('2026-12-16T05:15:00.000+07:00'),
+      });
+      const skipDiffKeySummary = await service.runDailyDebitBatch('2026-12-25');
+      expect(skipDiffKeySummary.skippedAlreadySettled).toBe(1);
+      expect(skipDiffKeySummary.succeeded).toBe(0);
+      expect(schStore.transactions).toHaveLength(1);
+
+      // Part 3: General safeguard (Step 4) - PENDING transaction in same WIB month is skipped
+      schStore.transactions = [];
+      schStore.saveTransaction({
+        mandateId: fixtures.ratnaDynMandate.mandateId,
+        amount: '1850000.00',
+        feeAmount: '2500.00',
+        totalDebited: '1852500.00',
+        status: 'PENDING',
+        retryCount: 0,
+        idempotencyKey: `subsync-m${fixtures.ratnaDynMandate.mandateId}-2026-12`,
+        executedAt: new Date('2026-12-25T05:15:00.000+07:00'),
+      });
+      const skipPendingSummary = await service.runDailyDebitBatch('2026-12-25');
+      expect(skipPendingSummary.skippedAlreadySettled).toBe(1);
+      expect(skipPendingSummary.failed).toBe(0);
+      expect(skipPendingSummary.succeeded).toBe(0);
+    });
   });
 });

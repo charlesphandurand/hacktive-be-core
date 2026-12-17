@@ -434,14 +434,24 @@ export class SchedulerService {
         const targetMonth = businessDateWib.slice(0, 7);
         const idempotencyKey = buildMonthlyIdempotencyKey(mandate.mandateId, businessDateWib);
         const existingTx = await txRepo.findOne({ where: { idempotencyKey } });
-        if (existingTx?.status === 'SUCCESS') {
+        if (existingTx?.status === 'SUCCESS' || existingTx?.status === 'PENDING') {
           skippedAlreadySettled += 1;
           continue;
         }
-        const mandateSuccessTxs = await txRepo.find({
-          where: { mandateId: mandate.mandateId, status: 'SUCCESS' },
+        const mandateTxs = await txRepo.find({
+          where: { mandateId: mandate.mandateId },
         });
-        if (mandateSuccessTxs.some((t) => formatWibYearMonth(t.executedAt) === targetMonth)) {
+        const hasBlockingMonthTx = mandateTxs.some((t) => {
+          if (formatWibYearMonth(t.executedAt) !== targetMonth) {
+            return false;
+          }
+          if (t.status === 'SUCCESS' || t.status === 'PENDING') {
+            return true;
+          }
+          // Guard against double-debit when a RETRY_QUEUE row with a different key already covers this month (#26)
+          return t.status === 'RETRY_QUEUE' && t.idempotencyKey !== idempotencyKey;
+        });
+        if (hasBlockingMonthTx) {
           skippedAlreadySettled += 1;
           continue;
         }
