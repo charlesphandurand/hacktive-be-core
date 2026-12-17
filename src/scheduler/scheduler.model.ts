@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export type SchedulerJobName = 'DAILY_REMINDERS' | 'DAILY_AUTO_DEBIT';
+export type SchedulerJobName = 'DAILY_REMINDERS' | 'DAILY_AUTO_DEBIT' | 'DAILY_RETRY_QUEUE';
 
 export function isValidIsoCalendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -53,6 +53,15 @@ export interface DebitBatchSummaryDTO {
   executedAt: string;
 }
 
+export interface RetryBatchSummaryDTO {
+  jobName: 'DAILY_RETRY_QUEUE';
+  processedCount: number;
+  succeededCount: number;
+  requeuedCount: number;
+  failedCount: number;
+  executedAt: string;
+}
+
 export interface SchedulerStatusDTO {
   cronEnabled: boolean;
   timezone: string;
@@ -60,5 +69,6 @@ export interface SchedulerStatusDTO {
   lastRuns: {
     DAILY_REMINDERS: ReminderBatchSummaryDTO | null;
     DAILY_AUTO_DEBIT: DebitBatchSummaryDTO | null;
+    DAILY_RETRY_QUEUE: RetryBatchSummaryDTO | null;
   };
 }

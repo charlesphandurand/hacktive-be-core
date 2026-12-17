@@ -317,6 +317,8 @@ export interface BuildReminderInput {
   isEnabled: boolean;
   alertOnPriceHike: boolean;
   businessDateWib: string;
+  /** Billing due date being reminded (WIB, YYYY-MM-DD). */
+  dueDate: string;
 }
 
 export interface NotificationDTO {

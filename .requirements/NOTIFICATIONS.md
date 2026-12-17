@@ -145,15 +145,18 @@ Shared utilities used:
           "notificationId": 1,
           "category": "SUBSCRIPTION",
           "eventType": "MANDATE_REMINDER",
-          "title": "Upcoming Auto-Debit: Netflix Standard",
-          "body": "Rp 186.000 will be debited in 3 days for Netflix Standard.",
+          "title": "Pengingat debet: Netflix Standard",
+          "body": "Autodebet Netflix Standard dijalankan 3 hari lagi. Pastikan saldo cukup, ya.",
           "referenceType": "MANDATE",
           "referenceId": "2",
           "metadata": {
             "estimatedAmount": "186000.00",
             "bniFee": "2000.00",
             "totalEstimated": "188000.00",
-            "actions": ["PAUSE_MANDATE", "CANCEL_MANDATE"]
+            "daysBefore": 3,
+            "actions": ["PAUSE_MANDATE", "CANCEL_MANDATE"],
+            "billerName": "Netflix Standard",
+            "dueDate": "2026-12-28"
           },
           "channel": "BOTH",
           "deliveryStatus": "SENT",
@@ -272,7 +275,7 @@ Flow:
       - `'SUBSCRIPTION'` -> `'subsync-alerts'`
       - `'TRANSACTION'` -> `'subsync-transactions'`
       - all other categories -> `'default'`
-   4. Build Expo Push payloads (`to`, `title`, `body`, `sound: 'default'`, `priority: 'high'`, `channelId`, `badge`, and `data: { notificationId, category, eventType, referenceType, referenceId, metadata }`) and dispatch via `lib/push-notifier.ts` (`POST ${EXPO_PUSH_API_URL}`, chunked in batches of **<= 100 messages** per Expo API limit, optional `Authorization: Bearer ${EXPO_ACCESS_TOKEN}` header, and `EXPO_PUSH_ENABLED=false` mock capture mode for local/test).
+   4. Build Expo Push payloads (`to`, `title`, `body`, `sound: 'default'`, `priority: 'high'`, `channelId`, `badge`, `ttl: 86400` for `MANDATE_REMINDER`, and `data: { notificationId, category, eventType, referenceType, referenceId, metadata }`) and dispatch via `lib/push-notifier.ts` (`POST ${EXPO_PUSH_API_URL}`, chunked in batches of **<= 100 messages** per Expo API limit, optional `Authorization: Bearer ${EXPO_ACCESS_TOKEN}` header, and `EXPO_PUSH_ENABLED=false` mock capture mode for local/test).
    5. **Stale Token Auto-Cleanup:** If Expo returns ticket/receipt error `DeviceNotRegistered` for any token, automatically update `USER_DEVICE_TOKENS.is_active = 'N'` for that token so future sends skip it.
    6. Update `deliveryStatus` to `'SENT'` if at least one token succeeded (and refresh `lastUsedAt` on succeeded tokens), or `'FAILED'` if all attempts failed (never fail/rollback the parent financial transaction if outbound push errors — log and persist `deliveryStatus = 'FAILED'`).
 5. If `channel === 'IN_APP'` (including all admin portal alerts), persist with `deliveryStatus = 'SENT'` without calling Expo Push.
@@ -315,7 +318,9 @@ When `SchedulerService` runs the `05:00 WIB` reminder job for a matched mandate:
        "bniFee": "2000.00",
        "totalEstimated": "188000.00",
        "daysBefore": 3,
-       "actions": ["PAUSE_MANDATE", "CANCEL_MANDATE"]
+       "actions": ["PAUSE_MANDATE", "CANCEL_MANDATE"],
+       "billerName": "Netflix Standard",
+       "dueDate": "2026-12-28"
      }
      ```
 

@@ -367,24 +367,35 @@ export class TransactionsService {
     eventType: 'DEBIT_SUCCESS' | 'DEBIT_FAILED'
   ): Promise<void> {
     try {
+      const DEBIT_FAILURE_TEXT: Record<string, string> = {
+        INSUFFICIENT_BALANCE: 'Saldo tidak cukup.',
+        ACCOUNT_NOT_ELIGIBLE: 'Rekening tidak dapat dipakai untuk autodebet.',
+        PARTNER_TIMEOUT: 'Mitra tagihan tidak merespons.',
+        PARTNER_UNAVAILABLE: 'Layanan mitra sedang tidak tersedia.',
+        PARTNER_REJECTED: 'Tagihan ditolak oleh mitra.',
+        BILLER_IN_MAINTENANCE: 'Layanan sedang dalam perbaikan.',
+        MAX_RETRY_EXCEEDED: 'Percobaan ulang sudah mencapai batas.',
+      };
       const totalStr = Money.toFixed2(tx.totalDebited);
       const isSuccess = eventType === 'DEBIT_SUCCESS';
+      const name = biller.displayName;
+      const reason =
+        DEBIT_FAILURE_TEXT[tx.failureCode ?? ''] ?? 'Pembayaran tidak dapat diproses.';
       await this.notificationsService.send({
         userId: mandate.userId,
         category: 'TRANSACTION',
         eventType,
-        title: isSuccess
-          ? `Auto-Debit Successful: ${biller.displayName}`
-          : `Auto-Debit Failed: ${biller.displayName}`,
+        title: isSuccess ? `${name} berhasil didebet` : `${name} gagal didebet`,
         body: isSuccess
-          ? `Rp ${totalStr} has been debited for your ${biller.displayName} subscription.`
-          : `Auto-debit of Rp ${totalStr} for ${biller.displayName} failed (${tx.failureReason ?? 'Transaction declined'}).`,
+          ? 'Pembayaran bulan ini berhasil. Struk tersedia di aplikasi.'
+          : `${reason} Tidak ada dana yang terpotong.`,
         referenceType: 'TRANSACTION',
         referenceId: String(tx.transactionId),
         metadata: {
           transactionId: tx.transactionId,
           mandateId: mandate.mandateId,
           billerCode: biller.billerCode,
+          billerName: name,
           totalDebited: totalStr,
           status: tx.status,
           responseCode: tx.responseCode,

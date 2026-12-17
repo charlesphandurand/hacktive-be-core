@@ -8,6 +8,7 @@ export interface ExpoPushMessage {
   priority?: string;
   channelId?: string;
   badge?: number;
+  ttl?: number;
   data?: Record<string, unknown>;
 }
 

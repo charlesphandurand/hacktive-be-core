@@ -42,6 +42,7 @@ export interface ExpoPushMessagePayload {
   priority?: string;
   channelId?: string;
   badge?: number;
+  ttl?: number;
   data?: Record<string, unknown>;
 }
 
@@ -683,15 +684,18 @@ export class InMemoryNotificationsStore {
       adminId: null,
       category: 'SUBSCRIPTION',
       eventType: 'MANDATE_REMINDER',
-      title: 'Upcoming Auto-Debit: Netflix Standard',
-      body: 'Rp 186.000 will be debited in 3 days for Netflix Standard.',
+      title: 'Pengingat debet: Netflix Standard',
+      body: 'Autodebet Netflix Standard dijalankan 3 hari lagi. Pastikan saldo cukup, ya.',
       referenceType: 'MANDATE',
       referenceId: String(dimasNetflixMandate.mandateId),
       metadataJson: JSON.stringify({
         estimatedAmount: '186000.00',
         bniFee: '2000.00',
         totalEstimated: '188000.00',
+        daysBefore: 3,
         actions: ['PAUSE_MANDATE', 'CANCEL_MANDATE'],
+        billerName: 'Netflix Standard',
+        dueDate: '2026-12-28',
       }),
       channel: 'BOTH',
       deliveryStatus: 'SENT',

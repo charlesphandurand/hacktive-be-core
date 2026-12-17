@@ -12,7 +12,8 @@
 The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (WIB, UTC+7) using `node-cron`, and exposes protected Admin Operations endpoints so `ADMIN_OPS` can inspect job status or trigger batch runs manually during demos and operational recovery:
 1. **05:00 WIB — Flexible Early-Warning Notification Dispatcher (`FT-SCH-01`):** Matches `ACTIVE` mandates against each customer's `NOTIFICATION_PREFERENCES.days_before` (`H-X` ∈ `{1,2,3,5,7}`), skips users with `is_enabled = 'N'` (Silent Auto-Debit), queries `DYNAMIC` bill amounts, evaluates & persists `> 20%` price-hike state (`PRICE_HIKE_AMOUNT`, `PRICE_HIKE_DETECTED_AT`) regardless of `alertOnPriceHike`, checks balance adequacy, dispatches reminders via `NotificationsService.send()` with daily `dedupKey` (`reminder:m{mandateId}:{YYYY-MM-DD}`), and dispatches `MANUAL_REMINDER` notifications (`manual-reminder:r{reminderId}:{YYYY-MM-DD}`) for `ACTIVE` `MANUAL_REMINDERS` (`BE-13`) without inquiry or debit.
 2. **05:15 WIB — Day-H Automated Direct Debit Runner (`FT-SCH-02`, `FT-SCH-03`):** Executes automatic debits via `TransactionsService.executeMandateDebit()` for all `ACTIVE`, `is_biometric_verified = 'Y'` mandates due today whose biller & account are `ACTIVE` — with **zero** recurring biometric prompt, deterministic monthly `idempotency_key`, customer e-receipt/failure notifications, and optional `OPERATIONS` summary/alert notifications to active `ADMIN_OPS` staff when debits fail or enter `RETRY_QUEUE`.
-3. **Every Minute (`* * * * *`) — Scheduled Biller Reactivation (`FT-BIL-03`):** Calls `BillersService.reactivateDueBillers()` in `Asia/Jakarta` to automatically flip `MAINTENANCE` billers back to `ACTIVE` (and clear `maintenance_reason`, `maintenance_note`, `maintenance_at`, `reactivate_at`) once `BILLERS.reactivate_at <= NOW()`.
+3. **05:30 WIB — Daily Retry Queue Sweep (`DAILY_RETRY_QUEUE`):** Calls `schedulerService.runRetryQueueBatch()` -> `TransactionsService.processRetryQueue()` to automatically sweep eligible `RETRY_QUEUE` transactions (`retryCount < 3`) and update `lastRuns.DAILY_RETRY_QUEUE` in `GET /api/v1/admin/scheduler/status`.
+4. **Every Minute (`* * * * *`) — Scheduled Biller Reactivation (`FT-BIL-03`):** Calls `BillersService.reactivateDueBillers()` in `Asia/Jakarta` to automatically flip `MAINTENANCE` billers back to `ACTIVE` (and clear `maintenance_reason`, `maintenance_note`, `maintenance_at`, `reactivate_at`) once `BILLERS.reactivate_at <= NOW()`.
 
 ---
 
@@ -22,7 +23,7 @@ The `scheduler` module automates daily recurring operations in `Asia/Jakarta` (W
 src/scheduler/
 ├── scheduler.route.ts       # /api/v1/admin/scheduler routes (ADMIN_OPS, SUPER_ADMIN) + node-cron bootstrapper
 ├── scheduler.controller.ts  # Request extraction -> SchedulerService -> sendSuccess()
-├── scheduler.service.ts     # runReminderBatch(date), runDailyDebitBatch(date), lock guard
+├── scheduler.service.ts     # runReminderBatch(date), runDailyDebitBatch(date), runRetryQueueBatch(), lock guard
 └── scheduler.model.ts       # Zod query/body schemas (optional targetDate override for testing), JobRunSummaryDTO
 ```
 
@@ -117,6 +118,7 @@ Base Prefix: `/api/v1/admin/scheduler` (All routes require `authenticate` + `req
 | :--- | :--- | :--- | :--- |
 | Flexible H-X Reminders | `0 5 * * *` | 05:00 WIB | `schedulerService.runReminderBatch()` |
 | Day-H Auto-Debit Runner | `15 5 * * *` | 05:15 WIB | `schedulerService.runDailyDebitBatch()` |
+| Daily Retry Queue Sweep | `30 5 * * *` | 05:30 WIB | `schedulerService.runRetryQueueBatch()` |
 | Scheduled Biller Reactivation | `* * * * *` | Every minute (WIB) | `billersService.reactivateDueBillers()` |
 
 ### 5.2 Month-End `billing_cycle_day` Clamping (29 / 30 / 31)
@@ -141,7 +143,7 @@ const idempotencyKey = `subsync-m${mandate.mandateId}-${periodKey}`;
    - `mandate.isBiometricVerified !== true`
    - `biller.status !== 'ACTIVE'` (`MAINTENANCE` or `INACTIVE` — `FT-BIL-03`)
    - `account.status !== 'ACTIVE'` (`DORMANT` or `BLOCKED`)
-2. **In-Process Overlap Guard:** Maintain an `activeLocks` Set (`'DAILY_REMINDERS'`, `'DAILY_AUTO_DEBIT'`). If a job is already running, throw `409 JOB_ALREADY_RUNNING` on manual trigger or log & skip on cron tick.
+2. **In-Process Overlap Guard:** Maintain an `activeLocks` Set (`'DAILY_REMINDERS'`, `'DAILY_AUTO_DEBIT'`, `'DAILY_RETRY_QUEUE'`). If a job is already running, throw `409 JOB_ALREADY_RUNNING` on manual trigger or log & skip on cron tick.
 3. **Test Environment Safety:** Never register `node-cron` timers when `NODE_ENV === 'test'` or `SCHEDULER_ENABLED !== 'true'`. Tests invoke `POST /api/v1/admin/scheduler/run-*` or service methods directly.
 
 ---
